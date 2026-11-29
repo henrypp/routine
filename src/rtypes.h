@@ -207,6 +207,7 @@ typedef HTHEME (WINAPI* ONCTD)(
 #define PR_SIZE_FOOTERHEIGHT 48
 
 #define PR_SIZE_BUFFER_OVERFLOW (256 * 1024 * 1024) // 256 MB
+#define PR_SIZE_BUFFER_MINIMUM PR_SIZE_BUFFER_OVERFLOW
 #define PR_SIZE_BUFFER 0x8000
 #define PR_SIZE_CONCAT_LENGTH_CACHE 16
 #define PR_SIZE_MAX_STRING_LENGTH (LONG_MAX - 1)
@@ -623,6 +624,9 @@ typedef struct _R_STRINGREF
 	LPWSTR buffer;
 } R_STRINGREF, *PR_STRINGREF;
 
+typedef const R_STRINGREF *PCR_STRINGREF;
+typedef const SID *PCSID;
+
 typedef struct _R_STRING
 {
 	union
@@ -822,9 +826,13 @@ typedef struct _R_MEMORY_INFO
 #define WINDOWS_10 WINDOWS_10_TH1
 #define WINDOWS_11 WINDOWS_11_21H2
 
+typedef VOID (NTAPI *PR_THREAD_START_ROUTINE) (
+	_In_opt_ PVOID arglist
+);
+
 typedef struct _R_THREAD_CONTEXT
 {
-	PUSER_THREAD_START_ROUTINE base_address;
+	PR_THREAD_START_ROUTINE base_address;
 	PVOID arglist;
 } R_THREAD_CONTEXT, *PR_THREAD_CONTEXT;
 
@@ -856,6 +864,7 @@ typedef struct _R_FILE_DIALOG
 #define PR_FILEDIALOG_OPENDIR 0x0001
 #define PR_FILEDIALOG_OPENFILE 0x0002
 #define PR_FILEDIALOG_SAVEFILE 0x0004
+#define PR_FILEDIALOG_MULTISELECT 0x0000 // shortcut: dialog stays single-select, there is no multi-path getter yet
 
 //
 // Window management
@@ -1128,3 +1137,16 @@ typedef struct _APP_GLOBAL_CONFIG
 		LONG64 last_timestamp;
 	} error;
 } APP_GLOBAL_CONFIG, *PAPP_GLOBAL_CONFIG;
+
+//
+// Application helpers
+//
+
+#define GENERAL_ID 0x53575554U
+
+#if !defined(IN6_IS_ADDR_ULA)
+#define IN6_IS_ADDR_ULA(address) ((((const BYTE *)(address))[0] & 0xfe) == 0xfc)
+#endif
+
+typedef BOOL (WINAPI *CCAHFFH2) (HCATADMIN hcatadmin, HANDLE hfile, DWORD *hash_length, BYTE *hash, DWORD flags);
+typedef BOOL (WINAPI *CCAAC2) (HCATADMIN *hcatadmin, const GUID *subsystem, LPCWSTR hash_algorithm, PCCERT_STRONG_SIGN_PARA strong_hash_policy, DWORD flags);
