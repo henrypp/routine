@@ -82,6 +82,8 @@
 #include <smmintrin.h>
 #endif
 
+#include <mscat.h>
+
 #include "ntapi.h"
 #include "ntrtl.h"
 
@@ -269,7 +271,7 @@ FORCEINLINE ULONG_PTR _r_str_getlength (
 }
 
 FORCEINLINE ULONG_PTR _r_str_getlength2 (
-	_In_ PR_STRINGREF string
+	_In_ PCR_STRINGREF string
 )
 {
 	assert (!(string->length & 0x01));
@@ -1090,11 +1092,18 @@ VOID _r_obj_initializestringref_ex (
 
 FORCEINLINE VOID _r_obj_initializestringref (
 	_Out_ PR_STRINGREF string,
-	_In_ LPWSTR buffer
+	_In_ LPCWSTR buffer
 )
 {
-	_r_obj_initializestringref_ex (string, buffer, _r_str_getlength (buffer) * sizeof (WCHAR));
+	_r_obj_initializestringref_ex (string, (LPWSTR)buffer, _r_str_getlength (buffer) * sizeof (WCHAR));
 }
+FORCEINLINE BOOLEAN _r_obj_isbyteempty (
+	_In_opt_ PR_BYTE string
+)
+{
+	return (!string || !string->length);
+}
+
 
 FORCEINLINE VOID _r_obj_initializestringref2 (
 	_Out_ PR_STRINGREF string,
@@ -1349,11 +1358,6 @@ PR_LIST _r_obj_createlist (
 
 VOID _r_obj_addlistitem (
 	_Inout_ PR_LIST list_node,
-	_In_opt_ PVOID list_item
-);
-
-VOID _r_obj_addlistitem_ex (
-	_Inout_ PR_LIST list_node,
 	_In_opt_ PVOID list_item,
 	_Out_opt_ PULONG_PTR new_index_ptr
 );
@@ -1436,7 +1440,7 @@ _Success_ (return)
 BOOLEAN _r_obj_enumhashtable (
 	_In_ PR_HASHTABLE hashtable,
 	_Out_opt_ PVOID_PTR entry_ptr,
-	_Out_opt_ PULONG_PTR hash_code_ptr,
+	_Out_opt_ PULONG hash_code_ptr,
 	_Inout_ PULONG_PTR enum_key
 );
 
@@ -1500,7 +1504,7 @@ _Success_ (return)
 BOOLEAN _r_obj_enumhashtablepointer (
 	_In_ PR_HASHTABLE hashtable,
 	_Out_opt_ PVOID_PTR entry_ptr,
-	_Out_opt_ PULONG_PTR hash_code_ptr,
+	_Out_opt_ PULONG hash_code_ptr,
 	_Inout_ PULONG_PTR enum_key
 );
 
@@ -1573,8 +1577,7 @@ PR_STRING _r_format_filetime (
 
 _Ret_maybenull_
 PR_STRING _r_format_interval (
-	_In_ LONG64 seconds,
-	_In_ BOOLEAN is_precise
+	_In_ LONG64 seconds
 );
 
 VOID _r_format_number (
@@ -1643,8 +1646,8 @@ FORCEINLINE ULONG _r_calc_countbits (
 }
 
 FORCEINLINE VOID _r_calc_filetime2largeinteger (
-	_In_ PFILETIME file_time,
-	_Out_ PLARGE_INTEGER out_buffer
+	_Out_ PLARGE_INTEGER out_buffer,
+	_In_ PFILETIME file_time
 )
 {
 	out_buffer->LowPart = file_time->dwLowDateTime;
@@ -1869,15 +1872,15 @@ NTSTATUS _r_fs_createdirectory (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_fs_createfile (
-	_In_ PR_STRINGREF path,
+	_Out_ PHANDLE out_buffer,
+	_In_ PCR_STRINGREF path,
 	_In_ ULONG create_disposition,
 	_In_ ACCESS_MASK desired_access,
 	_In_opt_ ULONG share_access,
 	_In_opt_ ULONG file_attributes,
 	_In_opt_ ULONG create_option,
 	_In_ BOOLEAN is_directory,
-	_In_opt_ PLARGE_INTEGER allocation_size,
-	_Out_ PHANDLE out_buffer
+	_In_opt_ PLARGE_INTEGER allocation_size
 );
 
 _Success_ (NT_SUCCESS (return))
@@ -1931,9 +1934,14 @@ NTSTATUS _r_fs_enumfiles (
 );
 
 _Success_ (return)
-BOOLEAN _r_fs_exists (
-	_In_ PR_STRINGREF path
+BOOLEAN _r_fs_isexists (
+	_In_ PCR_STRINGREF path
 );
+NTSTATUS _r_fs_createhardlink (
+	_In_ PCR_STRINGREF source_path,
+	_In_ PCR_STRINGREF link_path
+);
+
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_fs_flushfile (
@@ -1996,7 +2004,7 @@ _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_fs_getsize (
 	_In_opt_ PR_STRINGREF path,
 	_In_opt_ HANDLE hfile,
-	_Out_ PLARGE_INTEGER out_buffer
+	_Out_ PLONG64 out_buffer
 );
 
 _Success_ (NT_SUCCESS (return))
@@ -2033,12 +2041,12 @@ NTSTATUS _r_fs_movefile (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_fs_openfile (
-	_In_ PR_STRINGREF path,
+	_Out_ PHANDLE out_buffer,
+	_In_ PCR_STRINGREF path,
 	_In_ ACCESS_MASK desired_access,
 	_In_opt_ ULONG share_access,
 	_In_opt_ ULONG open_options,
-	_In_ BOOLEAN is_directory,
-	_Out_ PHANDLE out_buffer
+	_In_ BOOLEAN is_directory
 );
 
 _Success_ (NT_SUCCESS (return))
@@ -2070,7 +2078,7 @@ NTSTATUS _r_fs_setcurrentdirectory (
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_fs_setpos (
 	_In_ HANDLE hfile,
-	_In_ PLARGE_INTEGER new_pos
+	_In_ LONG64 new_pos
 );
 
 _Success_ (NT_SUCCESS (return))
@@ -2112,9 +2120,9 @@ PR_STRING _r_path_find (
 );
 
 BOOLEAN _r_path_geticon (
-	_In_ PR_STRINGREF path,
-	_Out_opt_ PLONG out_icon_id,
-	_Out_opt_ HICON_PTR out_hicon
+	_In_ PCR_STRINGREF path,
+	_Out_opt_ HICON_PTR out_hicon,
+	_Out_opt_ PLONG out_icon_id
 );
 
 _Ret_maybenull_
@@ -2125,6 +2133,44 @@ PR_STRING _r_path_getbasedirectory (
 LPWSTR _r_path_getbasename (
 	_In_ PR_STRINGREF path
 );
+FORCEINLINE LPCWSTR _r_path_getbasename2 (
+	_In_ LPCWSTR path
+)
+{
+	R_STRINGREF sr;
+
+	_r_obj_initializestringref (&sr, path);
+
+	return _r_path_getbasename (&sr);
+}
+
+FORCEINLINE LONG _r_path_getdrivenumber (
+	_In_ PCR_STRINGREF path
+)
+{
+	WCHAR letter;
+
+	if (path->length < 2 * sizeof (WCHAR) || path->buffer[1] != L':')
+		return INT_ERROR;
+
+	letter = path->buffer[0];
+
+	if (letter >= L'a' && letter <= L'z')
+		return letter - L'a';
+
+	if (letter >= L'A' && letter <= L'Z')
+		return letter - L'A';
+
+	return INT_ERROR;
+}
+
+FORCEINLINE BOOLEAN _r_path_isnetwork (
+	_In_ PCR_STRINGREF path
+)
+{
+	return (path->length >= 2 * sizeof (WCHAR) && path->buffer[0] == OBJ_NAME_PATH_SEPARATOR && path->buffer[1] == OBJ_NAME_PATH_SEPARATOR);
+}
+
 
 PR_STRING _r_path_getbasenamestring (
 	_In_ PR_STRINGREF path
@@ -2176,7 +2222,7 @@ BOOLEAN _r_path_issecurelocation (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_path_makebackup (
-	_In_ PR_STRING path,
+	_In_ PCR_STRINGREF path,
 	_In_ BOOLEAN is_removesourcefile
 );
 
@@ -2315,14 +2361,14 @@ VOID _r_str_copy (
 VOID _r_str_copystring (
 	_Out_writes_z_ (buffer_length) LPWSTR buffer,
 	_In_ _In_range_ (1, PR_SIZE_MAX_STRING_LENGTH) ULONG_PTR buffer_length,
-	_In_ PR_STRINGREF string
+	_In_ PCR_STRINGREF string
 );
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_str_environmentexpandstring (
+	_Out_ PR_STRING_PTR out_buffer,
 	_In_opt_ PVOID environment,
-	_In_ PR_STRINGREF name,
-	_Out_ PR_STRING_PTR out_buffer
+	_In_ PCR_STRINGREF name
 );
 
 PR_STRING _r_str_environmentunexpandstring (
@@ -2363,9 +2409,9 @@ PR_STRING _r_str_formatversion (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_str_fromguid (
-	_In_ LPGUID guid,
-	_In_ BOOLEAN is_uppercase,
-	_Out_ PR_STRING_PTR out_buffer
+	_Out_ PR_STRING_PTR out_buffer,
+	_In_ LPCGUID guid,
+	_In_ BOOLEAN is_uppercase
 );
 
 PR_STRING _r_str_fromhex (
@@ -2383,8 +2429,8 @@ ULONG _r_str_fromsecuritydescriptor (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_str_fromsid (
-	_In_ PSID sid,
-	_Out_ PR_STRING_PTR out_buffer
+	_Out_ PR_STRING_PTR out_buffer,
+	_In_ PSID sid
 );
 
 VOID _r_str_generaterandom (
@@ -2393,12 +2439,12 @@ VOID _r_str_generaterandom (
 	_In_ BOOLEAN is_uppercase
 );
 
-ULONG _r_str_gethash (
+ULONG _r_str_gethash2 (
 	_In_ LPWSTR string,
 	_In_ BOOLEAN is_ignorecase
 );
 
-ULONG _r_str_gethash2 (
+ULONG _r_str_gethash (
 	_In_ PR_STRINGREF string,
 	_In_ BOOLEAN is_ignorecase
 );
@@ -2476,7 +2522,7 @@ VOID _r_str_replacechar (
 );
 
 BOOLEAN _r_str_splitatchar (
-	_In_ PR_STRINGREF string,
+	_In_ PCR_STRINGREF string,
 	_In_ WCHAR separator,
 	_Out_ PR_STRINGREF first_part,
 	_Out_ PR_STRINGREF second_part
@@ -2516,7 +2562,7 @@ LONG64 _r_str_tolong64 (
 
 _Success_ (return != 0)
 ULONG _r_str_toulong (
-	_In_ PR_STRINGREF string
+	_In_ PCR_STRINGREF string
 );
 
 _Success_ (return != 0)
@@ -2598,8 +2644,8 @@ ULONG64 _r_str_versiontoulong64 (
 );
 
 LONG _r_str_versioncompare (
-	_In_ PR_STRINGREF v1,
-	_In_ PR_STRINGREF v2
+	_In_ PCR_STRINGREF v1,
+	_In_ PCR_STRINGREF v2
 );
 
 ULONG _r_str_x65599 (
@@ -2911,8 +2957,8 @@ LONG _r_sys_getpackagepath (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_getservicesid (
-	_In_ LPWSTR name,
-	_Out_ PR_BYTE_PTR out_buffer
+	_Out_ PR_BYTE_PTR out_buffer,
+	_In_ LPCWSTR name
 );
 
 _Success_ (return)
@@ -2927,9 +2973,9 @@ ULONG64 _r_sys_gettickcount64 ();
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_getusername (
-	_In_ PSID sid,
-	_In_ BOOLEAN is_withdomain,
-	_Out_ PR_STRING_PTR out_buffer
+	_Out_ PR_STRING_PTR out_buffer,
+	_In_ PCSID sid,
+	_In_ BOOLEAN is_withdomain
 );
 
 ULONG _r_sys_getwindowsversion ();
@@ -2939,25 +2985,32 @@ BOOLEAN _r_sys_isprocessimmersive (
 );
 
 _Success_ (return == STATUS_SUCCESS)
-NTSTATUS _r_sys_createprocess (
+NTSTATUS _r_sys_createprocess_ex (
 	_In_opt_ LPWSTR file_name,
 	_In_opt_ LPWSTR command_line,
 	_In_opt_ LPWSTR directory,
 	_In_ BOOLEAN is_wait
 );
+NTSTATUS _r_sys_createprocess (
+	_In_opt_ PCR_STRINGREF file_name,
+	_In_opt_ PCR_STRINGREF command_line,
+	_In_opt_ PCR_STRINGREF directory,
+	_In_ BOOLEAN is_wait
+);
+
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_compressbuffer (
+	_Out_ PR_BYTE_PTR out_buffer,
 	_In_ USHORT format,
-	_In_ PR_BYTEREF buffer,
-	_Out_ PR_BYTE_PTR out_buffer
+	_In_ PR_BYTEREF buffer
 );
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_decompressbuffer (
+	_Out_ PR_BYTE_PTR out_buffer,
 	_In_ USHORT format,
-	_In_ PR_BYTEREF buffer,
-	_Out_ PR_BYTE_PTR out_buffer
+	_In_ PR_BYTEREF buffer
 );
 
 NTSTATUS _r_sys_doserrortontstatus (
@@ -2993,17 +3046,17 @@ NTSTATUS _r_sys_getprocessimagepath (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_getprocessimagepathbyid (
-	_In_ HANDLE hprocess_id,
-	_In_ BOOLEAN is_ntpathtodos,
-	_Out_ PR_STRING_PTR out_buffer
+	_Out_ PR_STRING_PTR out_buffer,
+	_In_ ULONG process_id,
+	_In_ BOOLEAN is_ntpathtodos
 );
 
 _Success_ (SUCCEEDED (return))
 HRESULT _r_sys_loadicon (
+	_Out_ HICON_PTR out_buffer,
 	_In_opt_ PVOID hinst,
 	_In_ LPCWSTR icon_name,
-	_In_ LONG icon_size,
-	_Out_ HICON_PTR out_buffer
+	_In_ LONG icon_size
 );
 
 _Ret_maybenull_
@@ -3015,8 +3068,8 @@ HICON _r_sys_loadsharedicon (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_loadlibraryasresource (
-	_In_ PR_STRINGREF lib_name,
-	_Out_ PVOID_PTR out_buffer
+	_Out_ PVOID_PTR out_buffer,
+	_In_ PCR_STRINGREF lib_name
 );
 
 _Success_ (NT_SUCCESS (return))
@@ -3034,9 +3087,9 @@ NTSTATUS _r_sys_loadlibrarytype (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_openprocess (
-	_In_opt_ HANDLE process_id,
-	_In_ ACCESS_MASK desired_access,
-	_Out_ PHANDLE out_buffer
+	_Out_ PHANDLE out_buffer,
+	_In_opt_ ULONG process_id,
+	_In_ ACCESS_MASK desired_access
 );
 
 _Success_ (NT_SUCCESS (return))
@@ -3048,9 +3101,9 @@ NTSTATUS _r_sys_openthread (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_queryprocessstring (
+	_Out_ PR_STRING_PTR out_buffer,
 	_In_ HANDLE process_handle,
-	_In_ PROCESSINFOCLASS info_class,
-	_Out_ PR_STRING_PTR out_buffer
+	_In_ PROCESSINFOCLASS info_class
 );
 
 _Success_ (SUCCEEDED (return))
@@ -3080,7 +3133,7 @@ _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_createthread (
 	_Out_opt_ PHANDLE thread_handle,
 	_In_ HANDLE hprocess,
-	_In_ PUSER_THREAD_START_ROUTINE base_address,
+	_In_ PR_THREAD_START_ROUTINE base_address,
 	_In_opt_ PVOID arglist,
 	_In_opt_ PR_ENVIRONMENT environment,
 	_In_opt_ LPCWSTR thread_name
@@ -3088,15 +3141,15 @@ NTSTATUS _r_sys_createthread (
 
 _Ret_maybenull_
 PR_STRING _r_sys_querytaginformation (
-	_In_ HANDLE hprocess,
+	_In_ ULONG process_id,
 	_In_ LPCVOID tag
 );
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_querytokeninformation (
+	_Out_ PVOID_PTR token_info,
 	_In_ HANDLE token_handle,
-	_In_ TOKEN_INFORMATION_CLASS token_class,
-	_Out_ PVOID_PTR token_info
+	_In_ TOKEN_INFORMATION_CLASS token_class
 );
 
 _Success_ (NT_SUCCESS (return))
@@ -3113,6 +3166,7 @@ NTSTATUS _r_sys_querythreadenvironment (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_setprocessprivilege (
+	_In_opt_ HWND hwnd,
 	_In_ HANDLE process_handle,
 	_In_reads_ (count) PULONG privileges,
 	_In_ ULONG count,
@@ -3166,9 +3220,33 @@ FORCEINLINE PVOID _r_sys_getimagebase ()
 	return NtCurrentPeb ()->ImageBaseAddress;
 }
 
-FORCEINLINE LPWSTR _r_sys_getimagepath ()
+PR_STRINGREF _r_sys_getimagepath ();
+
+FORCEINLINE PLARGE_INTEGER _r_sys_gettimestamp (
+	_Out_ PLARGE_INTEGER timestamp
+)
 {
-	return NtCurrentPeb ()->ProcessParameters->ImagePathName.Buffer;
+	GetSystemTimeAsFileTime ((LPFILETIME)timestamp); // FILETIME units
+
+	return timestamp;
+}
+
+FORCEINLINE UINT_PTR _r_sys_settimer (
+	_In_opt_ HWND hwnd,
+	_In_ UINT_PTR timer_id,
+	_In_ ULONG elapse,
+	_In_opt_ TIMERPROC timer_proc
+)
+{
+	return SetTimer (hwnd, timer_id, elapse, timer_proc);
+}
+
+FORCEINLINE NTSTATUS _r_sys_terminatethread (
+	_In_ HANDLE hthread,
+	_In_ NTSTATUS exit_status
+)
+{
+	return NtTerminateThread (hthread, exit_status);
 }
 
 FORCEINLINE LPWSTR _r_sys_getcommandline ()
@@ -3226,9 +3304,9 @@ FORCEINLINE BOOLEAN _r_sys_isosversionlowerorequal (
 
 _Success_ (NT_SUCCESS (return))
 FORCEINLINE NTSTATUS _r_sys_loadlibrary2 (
-	_In_ LPWSTR lib_name,
-	_In_opt_ ULONG lib_flags,
-	_Out_ PVOID_PTR out_buffer
+	_Out_ PVOID_PTR out_buffer,
+	_In_ LPCWSTR lib_name,
+	_In_opt_ ULONG lib_flags
 )
 {
 	R_STRINGREF sr;
@@ -3277,8 +3355,8 @@ LONG64 _r_unixtime_from_systemtime (
 );
 
 VOID _r_unixtime_to_filetime (
-	_In_ LONG64 unixtime,
-	_Out_ PFILETIME file_time
+	_Out_ PFILETIME file_time,
+	_In_ LONG64 unixtime
 );
 
 VOID _r_unixtime_to_systemtime (
@@ -3503,7 +3581,7 @@ HRESULT _r_filedialog_setfilter (
 
 VOID _r_filedialog_setpath (
 	_Inout_ PR_FILE_DIALOG file_dialog,
-	_In_ LPWSTR path
+	_In_ PCR_STRINGREF path
 );
 
 //
@@ -3586,8 +3664,8 @@ VOID _r_wnd_adjustrectangletobounds (
 );
 
 VOID _r_wnd_adjustrectangletoworkingarea (
-	_Inout_ PR_RECTANGLE rectangle,
-	_In_opt_ HWND hwnd
+	_In_opt_ HWND hwnd,
+	_Inout_ PR_RECTANGLE rectangle
 );
 
 VOID _r_wnd_calculateoverlappedrect (
@@ -3642,7 +3720,7 @@ BOOLEAN _r_wnd_getclientsize (
 );
 
 _Success_ (return)
-BOOLEAN _r_wnd_getposition (
+BOOLEAN _r_wnd_getwindowrect (
 	_In_ HWND hwnd,
 	_Out_ PR_RECTANGLE rectangle
 );
@@ -3760,12 +3838,12 @@ PVOID _r_wnd_getcontext (
 	_In_ ULONG property_id
 );
 
-VOID _r_wnd_removecontext (
+BOOLEAN _r_wnd_removecontext (
 	_In_ HWND hwnd,
 	_In_ ULONG property_id
 );
 
-VOID _r_wnd_setcontext (
+BOOLEAN _r_wnd_setcontext (
 	_In_ HWND hwnd,
 	_In_ ULONG property_id,
 	_In_ PVOID context
@@ -3875,6 +3953,23 @@ FORCEINLINE BOOLEAN _r_wnd_top (
 		SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER
 	);
 }
+FORCEINLINE BOOLEAN _r_wnd_topzoder (
+	_In_ HWND hwnd,
+	_In_ BOOLEAN is_enable
+)
+{
+	// z-order only (top or bottom), unlike _r_wnd_top which toggles always-on-top
+	return !!SetWindowPos (
+		hwnd,
+		is_enable ? HWND_TOP : HWND_BOTTOM,
+		0,
+		0,
+		0,
+		0,
+		SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER
+	);
+}
+
 
 //
 // Inernet access (WinHTTP)
@@ -3970,11 +4065,11 @@ NTSTATUS _r_reg_createkey (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_reg_openkey (
+	_Out_ PHANDLE out_buffer,
 	_In_opt_ HANDLE hroot,
-	_In_opt_ LPWSTR path,
+	_In_opt_ LPCWSTR path,
 	_In_ ULONG flags,
-	_In_ ACCESS_MASK desired_access,
-	_Out_ PHANDLE out_buffer
+	_In_ ACCESS_MASK desired_access
 );
 
 _Success_ (NT_SUCCESS (return))
@@ -4118,10 +4213,10 @@ NTSTATUS _r_crypt_finalhashcontext (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_crypt_getfilehash (
+	_Out_ PR_STRING_PTR out_buffer,
 	_In_ LPCWSTR algorithm_id,
-	_In_opt_ PR_STRINGREF path,
-	_In_opt_ HANDLE hfile,
-	_Out_ PR_STRING_PTR out_buffer
+	_In_opt_ PCR_STRINGREF path,
+	_In_opt_ HANDLE hfile
 );
 
 FORCEINLINE PR_BYTE _r_crypt_getivblock (
@@ -4202,22 +4297,22 @@ FORCEINLINE ULONG _r_math_hashinteger_ptr (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_res_loadresource (
+	_Out_ PR_STORAGE out_buffer,
 	_In_ PVOID hinst,
 	_In_ LPCWSTR type,
 	_In_ LPCWSTR name,
-	_In_opt_ ULONG lang_id,
-	_Out_ PR_STORAGE out_buffer
+	_In_opt_ ULONG lang_id
 );
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_res_loadimage (
+	_Out_ HBITMAP_PTR out_buffer,
 	_In_ PVOID hinst,
 	_In_ LPCWSTR type,
 	_In_ LPCWSTR name,
 	_In_ LPCGUID format,
 	_In_ LONG width,
-	_In_ LONG height,
-	_Out_ HBITMAP_PTR out_buffer
+	_In_ LONG height
 );
 
 _Success_ (NT_SUCCESS (return))
@@ -4260,8 +4355,8 @@ BOOL _r_res_verqueryvalue (
 
 _Success_ (return)
 BOOLEAN _r_res_queryversion (
-	_In_ LPCVOID ver_block,
-	_Out_ PVOID_PTR out_buffer
+	_Out_ PVOID_PTR out_buffer,
+	_In_ LPCVOID ver_block
 );
 
 _Ret_maybenull_
@@ -4275,12 +4370,12 @@ PR_STRING _r_res_queryversionstring (
 
 _Success_ (SUCCEEDED (return))
 HRESULT _r_imagelist_create (
+	_Out_ HIMAGELIST_PTR out_buffer,
 	_In_ LONG width,
 	_In_ LONG height,
 	_In_ ULONG flags,
 	_In_ LONG initial_count,
-	_In_ LONG grow_count,
-	_Out_ HIMAGELIST_PTR out_buffer
+	_In_ LONG grow_count
 );
 
 VOID _r_imagelist_destroy (
@@ -4326,15 +4421,34 @@ HRESULT _r_imagelist_getsize (
 
 _Success_ (SUCCEEDED (return))
 HRESULT _r_imagelist_getsystem (
-	_In_ LONG icons_size,
-	_Out_ HIMAGELIST_PTR out_buffer
+	_Out_ HIMAGELIST_PTR out_buffer,
+	_In_ LONG icons_size
 );
 
 _Success_ (SUCCEEDED (return))
 HRESULT _r_imagelist_setsize (
 	_In_ HIMAGELIST himg,
-	_In_ LONG size
+	_In_ LONG width,
+	_In_ LONG height
 );
+FORCEINLINE BOOLEAN _r_imagelist_setimagecount (
+	_In_ HIMAGELIST himg,
+	_In_ ULONG count
+)
+{
+	return !!ImageList_SetImageCount (himg, count);
+}
+
+FORCEINLINE BOOLEAN _r_imagelist_replace (
+	_In_ HIMAGELIST himg,
+	_In_ HBITMAP hbitmap,
+	_In_opt_ HBITMAP hmask,
+	_In_ INT index
+)
+{
+	return !!ImageList_Replace (himg, index, hbitmap, hmask);
+}
+
 
 //
 // Other
@@ -4600,14 +4714,14 @@ BOOLEAN _r_ctrl_isenabled (
 	_In_opt_ INT ctrl_id
 );
 
-INT _r_ctrl_isradiochecked (
+INT _r_button_isradiochecked (
 	_In_ HWND hwnd,
 	_In_ INT start_id,
 	_In_ INT end_id
 );
 
 _Ret_maybenull_
-HWND _r_ctrl_createtip (
+HWND _r_tooltip_create (
 	_In_opt_ HWND hparent
 );
 
@@ -4643,7 +4757,7 @@ LONG _r_ctrl_getwidth (
 	_In_opt_ INT ctrl_id
 );
 
-VOID _r_ctrl_setbuttonmargins (
+VOID _r_button_setmargins (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
 	_In_ LONG dpi_value
@@ -4672,7 +4786,7 @@ VOID _r_ctrl_setstringlength (
 	_In_ PR_STRINGREF string
 );
 
-VOID _r_ctrl_settiptext (
+VOID _r_tooltip_settext (
 	_In_ HWND htip,
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
@@ -4692,7 +4806,7 @@ VOID _r_ctrl_settipstyle (
 	_In_ BOOLEAN is_instant
 );
 
-VOID _r_ctrl_showballoontip (
+VOID _r_edit_showballoontip (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
 	_In_ INT icon_id,
@@ -4734,7 +4848,7 @@ FORCEINLINE HFONT _r_ctrl_getfont (
 	return (HFONT)_r_wnd_sendmessage (hwnd, ctrl_id, WM_GETFONT, 0, 0);
 }
 
-FORCEINLINE VOID _r_ctrl_checkbutton (
+FORCEINLINE VOID _r_button_setcheck (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
 	_In_ BOOLEAN is_check
@@ -4743,7 +4857,7 @@ FORCEINLINE VOID _r_ctrl_checkbutton (
 	_r_wnd_sendmessage (hwnd, ctrl_id, BM_SETCHECK, is_check ? BST_CHECKED : BST_UNCHECKED, 0);
 }
 
-FORCEINLINE VOID _r_ctrl_checkradio (
+FORCEINLINE VOID _r_button_checkradio (
 	_In_ HWND hwnd,
 	_In_ LONG first_id,
 	_In_ LONG last_id,
@@ -4843,7 +4957,7 @@ FORCEINLINE ULONG _r_ctrl_getstringlength (
 	return (ULONG)_r_wnd_sendmessage (hwnd, ctrl_id, WM_GETTEXTLENGTH, 0, 0);
 }
 
-FORCEINLINE BOOLEAN _r_ctrl_isbuttonchecked (
+FORCEINLINE BOOLEAN _r_button_ischecked (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id
 )
@@ -4851,7 +4965,7 @@ FORCEINLINE BOOLEAN _r_ctrl_isbuttonchecked (
 	return (_r_wnd_sendmessage (hwnd, ctrl_id, BM_GETCHECK, 0, 0) == BST_CHECKED);
 }
 
-FORCEINLINE VOID _r_ctrl_sendcommand (
+FORCEINLINE VOID _r_wnd_sendcommand (
 	_In_ HWND hwnd,
 	_In_ ULONG command_id,
 	_In_opt_ LPARAM lparam
@@ -4860,7 +4974,7 @@ FORCEINLINE VOID _r_ctrl_sendcommand (
 	_r_wnd_sendmessage (hwnd, 0, WM_COMMAND, MAKELPARAM (command_id, 0), lparam);
 }
 
-FORCEINLINE BOOLEAN _r_ctrl_setacceleration (
+FORCEINLINE BOOLEAN _r_updown_setacceleration (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
 	_In_ ULONG val
@@ -4891,7 +5005,7 @@ FORCEINLINE VOID _r_ctrl_setfont (
 	_r_wnd_sendmessage (hwnd, ctrl_id, WM_SETFONT, (WPARAM)hfont, TRUE);
 }
 
-FORCEINLINE VOID _r_ctrl_seticon (
+FORCEINLINE VOID _r_button_seticon (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
 	_In_opt_ HICON hicon
@@ -4899,6 +5013,15 @@ FORCEINLINE VOID _r_ctrl_seticon (
 {
 	_r_wnd_sendmessage (hwnd, ctrl_id, BM_SETIMAGE, IMAGE_ICON, (LPARAM)hicon);
 }
+FORCEINLINE VOID _r_ctrl_seticon (
+	_In_ HWND hwnd,
+	_In_opt_ INT ctrl_id,
+	_In_opt_ HICON hicon
+)
+{
+	_r_wnd_sendmessage (hwnd, ctrl_id, STM_SETICON, (WPARAM)hicon, 0);
+}
+
 
 FORCEINLINE VOID _r_ctrl_setselection (
 	_In_ HWND hwnd,
@@ -4909,7 +5032,7 @@ FORCEINLINE VOID _r_ctrl_setselection (
 	_r_wnd_sendmessage (hwnd, ctrl_id, EM_SETSEL, LOWORD (pos), HIWORD (pos));
 }
 
-FORCEINLINE BOOLEAN _r_ctrl_setreadonly (
+FORCEINLINE BOOLEAN _r_edit_setreadonly (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
 	_In_ BOOLEAN is_readonly
@@ -4936,7 +5059,7 @@ FORCEINLINE VOID _r_ctrl_settextlimit (
 	_r_wnd_sendmessage (hwnd, ctrl_id, EM_LIMITTEXT, limit, 0);
 }
 
-FORCEINLINE VOID _r_ctrl_settextmargin (
+FORCEINLINE VOID _r_edit_setmargin (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
 	_In_ LONG left_margin,
@@ -5126,10 +5249,11 @@ FORCEINLINE BOOLEAN _r_edit_setcuebanner (
 FORCEINLINE VOID _r_edit_setselection (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
-	_In_ INT selection
+	_In_ INT start_pos,
+	_In_ INT end_pos
 )
 {
-	_r_wnd_sendmessage (hwnd, ctrl_id, EM_SETSEL, 0, (LPARAM)selection);
+	_r_wnd_sendmessage (hwnd, ctrl_id, EM_SETSEL, (WPARAM)start_pos, (LPARAM)end_pos);
 }
 
 FORCEINLINE VOID _r_edit_settextlimit (
@@ -5189,7 +5313,7 @@ VOID _r_menu_setitemtext (
 	_In_ HMENU hmenu,
 	_In_ UINT item_id,
 	_In_ BOOLEAN is_byposition,
-	_In_ LPWSTR string
+	_In_ LPCWSTR string
 );
 
 VOID _r_menu_setitemtextformat (
@@ -5204,7 +5328,7 @@ INT _r_menu_popup (
 	_In_ HMENU hmenu,
 	_In_ HWND hwnd,
 	_In_opt_ PPOINT point,
-	_In_ BOOLEAN is_sendmessage
+	_In_opt_ LPARAM lparam
 );
 
 FORCEINLINE VOID _r_menu_additem (
@@ -5215,6 +5339,13 @@ FORCEINLINE VOID _r_menu_additem (
 {
 	_r_menu_additem_ex (hmenu, item_id, string, MF_UNCHECKED);
 }
+FORCEINLINE VOID _r_menu_addseparator (
+	_In_ HMENU hmenu
+)
+{
+	AppendMenuW (hmenu, MF_SEPARATOR, 0, NULL);
+}
+
 
 FORCEINLINE VOID _r_menu_deleteitem (
 	_In_ HMENU hmenu,
@@ -5337,7 +5468,7 @@ INT _r_tab_setitem (
 	_In_ LPARAM lparam
 );
 
-VOID _r_tab_selectitem (
+INT _r_tab_selectitem (
 	_In_ HWND hwnd,
 	_In_ INT ctrl_id,
 	_In_ INT item_id
@@ -5566,9 +5697,18 @@ INT _r_listview_setgroup (
 VOID _r_listview_setstyle (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
-	_In_opt_ ULONG ex_style,
+	_In_opt_ LONG_PTR ex_style,
 	_In_ BOOL is_groupview
 );
+FORCEINLINE VOID _r_listview_scroll (
+	_In_ HWND hwnd,
+	_In_opt_ INT ctrl_id,
+	_In_ LONG scroll_y
+)
+{
+	_r_wnd_sendmessage (hwnd, ctrl_id, LVM_SCROLL, 0, (LPARAM)scroll_y);
+}
+
 
 FORCEINLINE VOID _r_listview_deleteallgroups (
 	_In_ HWND hwnd,
@@ -6081,11 +6221,61 @@ BOOLEAN _r_toolbar_setbutton (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
 	_In_ UINT_PTR command_id,
-	_In_opt_ LPWSTR string,
+	_In_opt_ LPCWSTR string,
 	_In_opt_ INT style,
 	_In_opt_ INT state,
 	_In_ INT image
 );
+FORCEINLINE BOOLEAN _r_toolbar_getidealsize (
+	_In_ HWND hwnd,
+	_In_opt_ INT ctrl_id,
+	_In_ BOOLEAN is_height,
+	_Out_ PSIZE size
+)
+{
+	return !!_r_wnd_sendmessage (hwnd, ctrl_id, TB_GETIDEALSIZE, (WPARAM)is_height, (LPARAM)size);
+}
+
+FORCEINLINE VOID _r_toolbar_setpadding (
+	_In_ HWND hwnd,
+	_In_opt_ INT ctrl_id,
+	_In_ LONG padding_x,
+	_In_ LONG padding_y
+)
+{
+	_r_wnd_sendmessage (hwnd, ctrl_id, TB_SETPADDING, 0, MAKELPARAM (padding_x, padding_y));
+}
+
+FORCEINLINE VOID _r_toolbar_setbuttonsize (
+	_In_ HWND hwnd,
+	_In_opt_ INT ctrl_id,
+	_In_ LONG width,
+	_In_ LONG height
+)
+{
+	_r_wnd_sendmessage (hwnd, ctrl_id, TB_SETBUTTONSIZE, 0, MAKELPARAM (width, height));
+}
+
+FORCEINLINE BOOLEAN _r_rebar_getinfo (
+	_In_ HWND hwnd,
+	_In_opt_ INT ctrl_id,
+	_In_ UINT index,
+	_Inout_ LPREBARBANDINFOW rbi
+)
+{
+	return !!_r_wnd_sendmessage (hwnd, ctrl_id, RB_GETBANDINFOW, (WPARAM)index, (LPARAM)rbi);
+}
+
+FORCEINLINE BOOLEAN _r_rebar_setinfo (
+	_In_ HWND hwnd,
+	_In_opt_ INT ctrl_id,
+	_In_ UINT index,
+	_In_ LPREBARBANDINFOW rbi
+)
+{
+	return !!_r_wnd_sendmessage (hwnd, ctrl_id, RB_SETBANDINFOW, (WPARAM)index, (LPARAM)rbi);
+}
+
 
 VOID _r_toolbar_setstyle (
 	_In_ HWND hwnd,

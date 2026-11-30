@@ -51,21 +51,11 @@ VOID _r_config_initialize ();
 
 BOOLEAN _r_config_getboolean (
 	_In_ LPCWSTR key_name,
-	_In_ BOOLEAN def_value
-);
-
-BOOLEAN _r_config_getboolean_ex (
-	_In_ LPCWSTR key_name,
 	_In_opt_ BOOLEAN def_value,
 	_In_opt_ LPCWSTR section_name
 );
 
 LONG _r_config_getlong (
-	_In_ LPCWSTR key_name,
-	_In_ LONG def_value
-);
-
-LONG _r_config_getlong_ex (
 	_In_ LPCWSTR key_name,
 	_In_opt_ LONG def_value,
 	_In_opt_ LPCWSTR section_name
@@ -73,21 +63,11 @@ LONG _r_config_getlong_ex (
 
 LONG64 _r_config_getlong64 (
 	_In_ LPCWSTR key_name,
-	_In_ LONG64 def_value
-);
-
-LONG64 _r_config_getlong64_ex (
-	_In_ LPCWSTR key_name,
 	_In_opt_ LONG64 def_value,
 	_In_opt_ LPCWSTR section_name
 );
 
 ULONG _r_config_getulong (
-	_In_ LPCWSTR key_name,
-	_In_opt_ ULONG def_value
-);
-
-ULONG _r_config_getulong_ex (
 	_In_ LPCWSTR key_name,
 	_In_opt_ ULONG def_value,
 	_In_opt_ LPCWSTR section_name
@@ -95,22 +75,11 @@ ULONG _r_config_getulong_ex (
 
 ULONG64 _r_config_getulong64 (
 	_In_ LPCWSTR key_name,
-	_In_opt_ ULONG64 def_value
-);
-
-ULONG64 _r_config_getulong64_ex (
-	_In_ LPCWSTR key_name,
 	_In_opt_ ULONG64 def_value,
 	_In_opt_ LPCWSTR section_name
 );
 
 VOID _r_config_getfont (
-	_In_ LPCWSTR key_name,
-	_Inout_ PLOGFONT logfont,
-	_In_ LONG dpi_value
-);
-
-VOID _r_config_getfont_ex (
 	_In_ LPCWSTR key_name,
 	_Inout_ PLOGFONT logfont,
 	_In_ LONG dpi_value,
@@ -127,12 +96,6 @@ VOID _r_config_getsize (
 _Ret_maybenull_
 PR_STRING _r_config_getstringexpand (
 	_In_ LPCWSTR key_name,
-	_In_opt_ LPCWSTR def_value
-);
-
-_Ret_maybenull_
-PR_STRING _r_config_getstringexpand_ex (
-	_In_ LPCWSTR key_name,
 	_In_opt_ LPCWSTR def_value,
 	_In_opt_ LPCWSTR section_name
 );
@@ -140,33 +103,32 @@ PR_STRING _r_config_getstringexpand_ex (
 _Ret_maybenull_
 PR_STRING _r_config_getstring (
 	_In_ LPCWSTR key_name,
-	_In_opt_ LPCWSTR def_value
-);
-
-_Ret_maybenull_
-PR_STRING _r_config_getstring_ex (
-	_In_ LPCWSTR key_name,
 	_In_opt_ LPCWSTR def_value,
 	_In_opt_ LPCWSTR section_name
 );
 
 VOID _r_config_setboolean (
 	_In_ LPCWSTR key_name,
-	_In_ BOOLEAN value
-);
-
-VOID _r_config_setboolean_ex (
-	_In_ LPCWSTR key_name,
 	_In_ BOOLEAN value,
 	_In_opt_ LPCWSTR section_name
 );
+FORCEINLINE BOOLEAN _r_config_invertboolean (
+	_In_ LPCWSTR key_name,
+	_In_opt_ BOOLEAN def_value,
+	_In_opt_ LPCWSTR section_name
+)
+{
+	BOOLEAN new_value;
+
+	new_value = !_r_config_getboolean (key_name, def_value, section_name);
+
+	_r_config_setboolean (key_name, new_value, section_name);
+
+	return new_value;
+}
+
 
 VOID _r_config_setlong (
-	_In_ LPCWSTR key_name,
-	_In_ LONG value
-);
-
-VOID _r_config_setlong_ex (
 	_In_ LPCWSTR key_name,
 	_In_ LONG value,
 	_In_opt_ LPCWSTR section_name
@@ -174,21 +136,11 @@ VOID _r_config_setlong_ex (
 
 VOID _r_config_setlong64 (
 	_In_ LPCWSTR key_name,
-	_In_ LONG64 value
-);
-
-VOID _r_config_setlong64_ex (
-	_In_ LPCWSTR key_name,
 	_In_ LONG64 value,
 	_In_opt_ LPCWSTR section_name
 );
 
 VOID _r_config_setulong (
-	_In_ LPCWSTR key_name,
-	_In_ ULONG value
-);
-
-VOID _r_config_setulong_ex (
 	_In_ LPCWSTR key_name,
 	_In_ ULONG value,
 	_In_opt_ LPCWSTR section_name
@@ -196,22 +148,11 @@ VOID _r_config_setulong_ex (
 
 VOID _r_config_setulong64 (
 	_In_ LPCWSTR key_name,
-	_In_ ULONG64 value
-);
-
-VOID _r_config_setulong64_ex (
-	_In_ LPCWSTR key_name,
 	_In_ ULONG64 value,
 	_In_opt_ LPCWSTR section_name
 );
 
 VOID _r_config_setfont (
-	_In_ LPCWSTR key_name,
-	_In_ PLOGFONT logfont,
-	_In_ LONG dpi_value
-);
-
-VOID _r_config_setfont_ex (
 	_In_ LPCWSTR key_name,
 	_In_ PLOGFONT logfont,
 	_In_ LONG dpi_value,
@@ -226,21 +167,11 @@ VOID _r_config_setsize (
 
 VOID _r_config_setstringexpand (
 	_In_ LPCWSTR key_name,
-	_In_opt_ LPWSTR value
-);
-
-VOID _r_config_setstringexpand_ex (
-	_In_ LPCWSTR key_name,
 	_In_opt_ LPWSTR value,
 	_In_opt_ LPCWSTR section_name
 );
 
 VOID _r_config_setstring (
-	_In_ LPCWSTR key_name,
-	_In_opt_ LPCWSTR value
-);
-
-VOID _r_config_setstring_ex (
 	_In_ LPCWSTR key_name,
 	_In_opt_ LPCWSTR value,
 	_In_opt_ LPCWSTR section_name
@@ -358,7 +289,7 @@ BOOL CALLBACK _r_theme_enumchildwindows (
 	_In_ LPARAM context
 );
 
-VOID _r_theme_initialize (
+VOID _r_theme_initialize_ex (
 	_In_ HWND hwnd,
 	_In_ BOOLEAN is_enable
 );
@@ -371,6 +302,13 @@ VOID _r_theme_initializecontext (
 );
 
 BOOLEAN _r_theme_isenabled ();
+
+FORCEINLINE VOID _r_theme_initialize (
+	_In_ HWND hwnd
+)
+{
+	_r_theme_initialize_ex (hwnd, _r_theme_isenabled ());
+}
 
 VOID _r_theme_setwindowframe (
 	_In_ HWND hwnd,
@@ -466,11 +404,11 @@ NTSTATUS _r_update_downloadupdate (
 	_Inout_ PR_UPDATE_COMPONENT update_component
 );
 
-NTSTATUS NTAPI _r_update_downloadthread (
+VOID NTAPI _r_update_downloadthread (
 	_In_ PVOID arglist
 );
 
-NTSTATUS NTAPI _r_update_checkthread (
+VOID NTAPI _r_update_checkthread (
 	_In_ PVOID arglist
 );
 
@@ -511,7 +449,7 @@ VOID _r_update_addcomponent (
 	_In_ LPCWSTR full_name,
 	_In_ LPCWSTR short_name,
 	_In_ LPCWSTR version,
-	_In_ PR_STRING target_path,
+	_In_ PCR_STRINGREF target_path,
 	_In_ BOOLEAN is_installer
 );
 
@@ -537,8 +475,8 @@ VOID _r_log (
 	_In_ R_LOG_LEVEL log_level,
 	_In_opt_ LPCGUID tray_guid,
 	_In_ LPCWSTR title,
-	_In_ LONG error_code,
-	_In_opt_ LPCWSTR description
+	_In_opt_ LPCWSTR description,
+	_In_ LONG error_code
 );
 
 VOID _r_log_v (
@@ -584,8 +522,8 @@ BOOLEAN _r_show_confirmmessage (
 NTSTATUS _r_show_errormessage (
 	_In_opt_ HWND hwnd,
 	_In_opt_ LPCWSTR title,
-	_In_ LONG error_code,
 	_In_opt_ LPCWSTR description,
+	_In_ LONG error_code,
 	_In_ R_ERROR_TYPE type
 );
 

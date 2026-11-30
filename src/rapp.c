@@ -30,6 +30,7 @@ ULONG NTAPI _r_app_exceptionfilter_callback (
 	);
 
 	status = _r_fs_createfile (
+		&hfile,
 		&path->sr,
 		FILE_OVERWRITE_IF,
 		GENERIC_WRITE,
@@ -37,8 +38,7 @@ ULONG NTAPI _r_app_exceptionfilter_callback (
 		FILE_ATTRIBUTE_READONLY,
 		0,
 		FALSE,
-		NULL,
-		&hfile
+		NULL
 	);
 
 	if (NT_SUCCESS (status))
@@ -54,7 +54,7 @@ ULONG NTAPI _r_app_exceptionfilter_callback (
 	else
 	{
 		if (status != STATUS_ACCESS_DENIED)
-			_r_log (LOG_LEVEL_ERROR, NULL, L"_r_fs_createfile", status, path->buffer);
+			_r_log (LOG_LEVEL_ERROR, NULL, L"_r_fs_createfile", path->buffer, status);
 
 		_r_fs_deletedirectory (&path->sr, FALSE); // remove if it is empty
 	}
@@ -83,8 +83,8 @@ LPWSTR _r_app_getmutexname ()
 		cached_name = _r_format_string (
 			L"%s-%" TEXT (PR_ULONG) L"-%" TEXT (PR_ULONG),
 			_r_app_getnameshort (),
-			_r_str_gethash (_r_sys_getimagepath (), TRUE),
-			_r_str_gethash (_r_sys_getcommandline (), TRUE)
+			_r_str_gethash2 (_r_sys_getimagepath ()->buffer, TRUE),
+			_r_str_gethash2 (_r_sys_getcommandline (), TRUE)
 		);
 #else
 		cached_name = _r_obj_createstring (_r_app_getnameshort ());
@@ -132,7 +132,7 @@ BOOLEAN _r_app_isportable ()
 					file_exts[i]
 				);
 
-				if (_r_fs_exists (&string->sr))
+				if (_r_fs_isexists (&string->sr))
 					is_portable = TRUE;
 
 				_r_obj_dereference (string);
@@ -425,7 +425,7 @@ PR_STRING _r_app_getdirectory ()
 
 	if (_r_initonce_begin (&init_once))
 	{
-		_r_obj_initializestringref (&sr, _r_sys_getimagepath ());
+		_r_obj_initializestringref (&sr, _r_sys_getimagepath ()->buffer);
 
 		cached_path = _r_path_getbasedirectory (&sr);
 
@@ -489,7 +489,7 @@ PR_STRING _r_app_getcachedirectory (
 		_r_initonce_end (&init_once);
 	}
 
-	if (is_create && !_r_fs_exists (&cached_path->sr))
+	if (is_create && !_r_fs_isexists (&cached_path->sr))
 		_r_fs_createdirectory (&cached_path->sr);
 
 	return cached_path;
@@ -514,7 +514,7 @@ PR_STRING _r_app_getcrashdirectory (
 		_r_initonce_end (&init_once);
 	}
 
-	if (is_create && !_r_fs_exists (&cached_path->sr))
+	if (is_create && !_r_fs_isexists (&cached_path->sr))
 		_r_fs_createdirectory (&cached_path->sr);
 
 	return cached_path;
@@ -575,7 +575,7 @@ PR_STRING _r_app_getprofiledirectory ()
 		_r_initonce_end (&init_once);
 	}
 
-	if (cached_path && !_r_fs_exists (&cached_path->sr))
+	if (cached_path && !_r_fs_isexists (&cached_path->sr))
 		_r_fs_createdirectory (&cached_path->sr);
 
 	return cached_path;
@@ -587,7 +587,7 @@ PR_STRING _r_app_getproxyconfiguration ()
 	WINHTTP_CURRENT_USER_IE_PROXY_CONFIG proxy = {0};
 	PR_STRING proxy_string;
 
-	proxy_string = _r_config_getstring (L"Proxy", NULL);
+	proxy_string = _r_config_getstring (L"Proxy", NULL, NULL);
 
 	if (_r_obj_isstringempty (proxy_string))
 	{
@@ -612,7 +612,7 @@ PR_STRING _r_app_getuseragent ()
 
 	if (_r_initonce_begin (&init_once))
 	{
-		cached_agent = _r_config_getstring (L"UserAgent", NULL);
+		cached_agent = _r_config_getstring (L"UserAgent", NULL, NULL);
 
 		if (_r_obj_isstringempty (cached_agent))
 		{
@@ -683,7 +683,7 @@ LRESULT CALLBACK _r_app_maindlgproc (
 #if defined(APP_HAVE_TRAY)
 			if (wparam == SIZE_MINIMIZED)
 			{
-				if (_r_config_getboolean (L"IsMinimizeToTray", TRUE))
+				if (_r_config_getboolean (L"IsMinimizeToTray", TRUE, NULL))
 					ShowWindow (hwnd, SW_HIDE);
 			}
 #endif // APP_HAVE_TRAY
@@ -705,7 +705,7 @@ LRESULT CALLBACK _r_app_maindlgproc (
 		{
 			if (wparam == SC_CLOSE)
 			{
-				if (_r_config_getboolean (L"IsCloseToTray", TRUE))
+				if (_r_config_getboolean (L"IsCloseToTray", TRUE, NULL))
 				{
 					ShowWindow (hwnd, SW_HIDE);
 
@@ -764,14 +764,14 @@ ULONG _r_app_getshowcode (
 #if defined(APP_HAVE_TRAY)
 	if (!is_windowhidden)
 	{
-		if (_r_config_getboolean (L"IsStartMinimized", FALSE) || _r_sys_getopt (_r_sys_getcommandline (), L"minimized", NULL))
+		if (_r_config_getboolean (L"IsStartMinimized", FALSE, NULL) || _r_sys_getopt (_r_sys_getcommandline (), L"minimized", NULL))
 			is_windowhidden = TRUE;
 	}
 #endif // APP_HAVE_TRAY
 
 	if (_r_wnd_getstyle (hwnd, GWL_STYLE) & WS_MAXIMIZEBOX)
 	{
-		if (show_code == SW_SHOWMAXIMIZED || _r_config_getboolean_ex (L"IsMaximized", FALSE, L"window"))
+		if (show_code == SW_SHOWMAXIMIZED || _r_config_getboolean (L"IsMaximized", FALSE, L"window"))
 		{
 			if (is_windowhidden)
 			{
@@ -816,8 +816,8 @@ HWND _r_app_createwindow (
 	// configure components
 	_r_str_fromlong64 (locale_version, RTL_NUMBER_OF (locale_version), _r_locale_getversion ());
 
-	_r_update_addcomponent (_r_app_getname (), _r_app_getnameshort (), _r_app_getversion (), _r_app_getdirectory (), TRUE);
-	_r_update_addcomponent (L"Language pack", L"language", locale_version, _r_app_getlocalepath (), FALSE);
+	_r_update_addcomponent (_r_app_getname (), _r_app_getnameshort (), _r_app_getversion (), &_r_app_getdirectory ()->sr, TRUE);
+	_r_update_addcomponent (L"Language pack", L"language", locale_version, &_r_app_getlocalepath ()->sr, FALSE);
 
 	// create main window
 	hwnd = _r_wnd_createwindow (hinst, dlg_name, NULL, dlg_proc, NULL);
@@ -834,13 +834,13 @@ HWND _r_app_createwindow (
 	SetPropW (hwnd, _r_app_getname (), IntToPtr (0x2A));
 
 	// set window on top
-	_r_wnd_top (hwnd, _r_config_getboolean (L"AlwaysOnTop", FALSE));
+	_r_wnd_top (hwnd, _r_config_getboolean (L"AlwaysOnTop", FALSE, NULL));
 
 	// center window position
 	_r_wnd_center (hwnd, NULL);
 
 	// enable dark theme support
-	_r_theme_initialize (hwnd, _r_theme_isenabled ());
+	_r_theme_initialize_ex (hwnd, _r_theme_isenabled ());
 
 	// enable messages bypass uipi (win7+)
 	_r_wnd_changemessagefilter (hwnd, messages, RTL_NUMBER_OF (messages), MSGFLT_ALLOW);
@@ -898,7 +898,7 @@ BOOLEAN _r_app_runasadmin ()
 	}
 #endif // APP_HAVE_SKIPUAC
 
-	if (_r_sys_runasadmin (_r_sys_getimagepath (), _r_sys_getcommandline (), _r_sys_getcurrentdirectory ()) == STATUS_SUCCESS)
+	if (_r_sys_runasadmin (_r_sys_getimagepath ()->buffer, _r_sys_getcommandline (), _r_sys_getcurrentdirectory ()) == STATUS_SUCCESS)
 	{
 		RtlExitUserProcess (STATUS_SUCCESS);
 
@@ -925,7 +925,7 @@ VOID _r_app_restart (
 
 	_r_mutant_destroy (&app_global.main.hmutex);
 
-	status = _r_sys_createprocess (_r_sys_getimagepath (), _r_sys_getcommandline (), _r_sys_getcurrentdirectory (), FALSE);
+	status = _r_sys_createprocess_ex (_r_sys_getimagepath ()->buffer, _r_sys_getcommandline (), _r_sys_getcurrentdirectory (), FALSE);
 
 	if (status != STATUS_SUCCESS)
 	{
@@ -967,18 +967,6 @@ VOID _r_config_initialize ()
 
 BOOLEAN _r_config_getboolean (
 	_In_ LPCWSTR key_name,
-	_In_ BOOLEAN def_value
-)
-{
-	BOOLEAN value;
-
-	value = _r_config_getboolean_ex (key_name, def_value, NULL);
-
-	return value;
-}
-
-BOOLEAN _r_config_getboolean_ex (
-	_In_ LPCWSTR key_name,
 	_In_opt_ BOOLEAN def_value,
 	_In_opt_ LPCWSTR section_name
 )
@@ -986,7 +974,7 @@ BOOLEAN _r_config_getboolean_ex (
 	PR_STRING string;
 	BOOLEAN result;
 
-	string = _r_config_getstring_ex (key_name, def_value ? L"true" : L"false", section_name);
+	string = _r_config_getstring (key_name, def_value ? L"true" : L"false", section_name);
 
 	if (!string)
 		return FALSE;
@@ -1000,18 +988,6 @@ BOOLEAN _r_config_getboolean_ex (
 
 LONG _r_config_getlong (
 	_In_ LPCWSTR key_name,
-	_In_ LONG def_value
-)
-{
-	LONG value;
-
-	value = _r_config_getlong_ex (key_name, def_value, NULL);
-
-	return value;
-}
-
-LONG _r_config_getlong_ex (
-	_In_ LPCWSTR key_name,
 	_In_opt_ LONG def_value,
 	_In_opt_ LPCWSTR section_name
 )
@@ -1022,7 +998,7 @@ LONG _r_config_getlong_ex (
 
 	_r_str_fromlong (number_string, RTL_NUMBER_OF (number_string), def_value);
 
-	string = _r_config_getstring_ex (key_name, number_string, section_name);
+	string = _r_config_getstring (key_name, number_string, section_name);
 
 	if (!string)
 		return 0;
@@ -1036,18 +1012,6 @@ LONG _r_config_getlong_ex (
 
 LONG64 _r_config_getlong64 (
 	_In_ LPCWSTR key_name,
-	_In_ LONG64 def_value
-)
-{
-	LONG64 value;
-
-	value = _r_config_getlong64_ex (key_name, def_value, NULL);
-
-	return value;
-}
-
-LONG64 _r_config_getlong64_ex (
-	_In_ LPCWSTR key_name,
 	_In_opt_ LONG64 def_value,
 	_In_opt_ LPCWSTR section_name
 )
@@ -1058,7 +1022,7 @@ LONG64 _r_config_getlong64_ex (
 
 	_r_str_fromlong64 (number_string, RTL_NUMBER_OF (number_string), def_value);
 
-	string = _r_config_getstring_ex (key_name, number_string, section_name);
+	string = _r_config_getstring (key_name, number_string, section_name);
 
 	if (!string)
 		return 0;
@@ -1072,18 +1036,6 @@ LONG64 _r_config_getlong64_ex (
 
 ULONG _r_config_getulong (
 	_In_ LPCWSTR key_name,
-	_In_opt_ ULONG def_value
-)
-{
-	ULONG value;
-
-	value = _r_config_getulong_ex (key_name, def_value, NULL);
-
-	return value;
-}
-
-ULONG _r_config_getulong_ex (
-	_In_ LPCWSTR key_name,
 	_In_opt_ ULONG def_value,
 	_In_opt_ LPCWSTR section_name
 )
@@ -1094,7 +1046,7 @@ ULONG _r_config_getulong_ex (
 
 	_r_str_fromulong (number_string, RTL_NUMBER_OF (number_string), def_value);
 
-	string = _r_config_getstring_ex (key_name, number_string, section_name);
+	string = _r_config_getstring (key_name, number_string, section_name);
 
 	if (!string)
 		return 0;
@@ -1108,18 +1060,6 @@ ULONG _r_config_getulong_ex (
 
 ULONG64 _r_config_getulong64 (
 	_In_ LPCWSTR key_name,
-	_In_opt_ ULONG64 def_value
-)
-{
-	ULONG64 value;
-
-	value = _r_config_getulong64_ex (key_name, def_value, NULL);
-
-	return value;
-}
-
-ULONG64 _r_config_getulong64_ex (
-	_In_ LPCWSTR key_name,
 	_In_opt_ ULONG64 def_value,
 	_In_opt_ LPCWSTR section_name
 )
@@ -1130,7 +1070,7 @@ ULONG64 _r_config_getulong64_ex (
 
 	_r_str_fromulong64 (number_string, RTL_NUMBER_OF (number_string), def_value);
 
-	string = _r_config_getstring_ex (key_name, number_string, section_name);
+	string = _r_config_getstring (key_name, number_string, section_name);
 
 	if (!string)
 		return 0;
@@ -1145,15 +1085,6 @@ ULONG64 _r_config_getulong64_ex (
 VOID _r_config_getfont (
 	_In_ LPCWSTR key_name,
 	_Inout_ PLOGFONT logfont,
-	_In_ LONG dpi_value
-)
-{
-	_r_config_getfont_ex (key_name, logfont, dpi_value, NULL);
-}
-
-VOID _r_config_getfont_ex (
-	_In_ LPCWSTR key_name,
-	_Inout_ PLOGFONT logfont,
 	_In_ LONG dpi_value,
 	_In_opt_ LPCWSTR section_name
 )
@@ -1163,7 +1094,7 @@ VOID _r_config_getfont_ex (
 	R_STRINGREF first_part;
 	LONG font_size;
 
-	font_config = _r_config_getstring_ex (key_name, NULL, section_name);
+	font_config = _r_config_getstring (key_name, NULL, section_name);
 
 	if (font_config)
 	{
@@ -1210,7 +1141,7 @@ VOID _r_config_getsize (
 
 	size->cx = size->cy = 0; // initialize size values
 
-	pair_config = _r_config_getstring_ex (key_name, NULL, section_name);
+	pair_config = _r_config_getstring (key_name, NULL, section_name);
 
 	if (pair_config)
 	{
@@ -1242,19 +1173,6 @@ VOID _r_config_getsize (
 _Ret_maybenull_
 PR_STRING _r_config_getstringexpand (
 	_In_ LPCWSTR key_name,
-	_In_opt_ LPCWSTR def_value
-)
-{
-	PR_STRING value;
-
-	value = _r_config_getstringexpand_ex (key_name, def_value, NULL);
-
-	return value;
-}
-
-_Ret_maybenull_
-PR_STRING _r_config_getstringexpand_ex (
-	_In_ LPCWSTR key_name,
 	_In_opt_ LPCWSTR def_value,
 	_In_opt_ LPCWSTR section_name
 )
@@ -1263,12 +1181,12 @@ PR_STRING _r_config_getstringexpand_ex (
 	PR_STRING value;
 	NTSTATUS status;
 
-	value = _r_config_getstring_ex (key_name, def_value, section_name);
+	value = _r_config_getstring (key_name, def_value, section_name);
 
 	if (!value)
 		return NULL;
 
-	status = _r_str_environmentexpandstring (NULL, &value->sr, &string);
+	status = _r_str_environmentexpandstring (&string, NULL, &value->sr);
 
 	if (!NT_SUCCESS (status))
 		string = _r_obj_createstring2 (&value->sr);
@@ -1280,19 +1198,6 @@ PR_STRING _r_config_getstringexpand_ex (
 
 _Ret_maybenull_
 PR_STRING _r_config_getstring (
-	_In_ LPCWSTR key_name,
-	_In_opt_ LPCWSTR def_value
-)
-{
-	PR_STRING value;
-
-	value = _r_config_getstring_ex (key_name, def_value, NULL);
-
-	return value;
-};
-
-_Ret_maybenull_
-PR_STRING _r_config_getstring_ex (
 	_In_ LPCWSTR key_name,
 	_In_opt_ LPCWSTR def_value,
 	_In_opt_ LPCWSTR section_name
@@ -1336,7 +1241,7 @@ PR_STRING _r_config_getstring_ex (
 		);
 	}
 
-	hash_code = _r_str_gethash2 (&section_string->sr, TRUE);
+	hash_code = _r_str_gethash (&section_string->sr, TRUE);
 
 	_r_obj_dereference (section_string);
 
@@ -1368,30 +1273,14 @@ PR_STRING _r_config_getstring_ex (
 
 VOID _r_config_setboolean (
 	_In_ LPCWSTR key_name,
-	_In_ BOOLEAN value
-)
-{
-	_r_config_setstring_ex (key_name, value ? L"true" : L"false", NULL);
-}
-
-VOID _r_config_setboolean_ex (
-	_In_ LPCWSTR key_name,
 	_In_ BOOLEAN value,
 	_In_opt_ LPCWSTR section_name
 )
 {
-	_r_config_setstring_ex (key_name, value ? L"true" : L"false", section_name);
+	_r_config_setstring (key_name, value ? L"true" : L"false", section_name);
 }
 
 VOID _r_config_setlong (
-	_In_ LPCWSTR key_name,
-	_In_ LONG value
-)
-{
-	_r_config_setlong_ex (key_name, value, NULL);
-}
-
-VOID _r_config_setlong_ex (
 	_In_ LPCWSTR key_name,
 	_In_ LONG value,
 	_In_opt_ LPCWSTR section_name
@@ -1401,18 +1290,10 @@ VOID _r_config_setlong_ex (
 
 	_r_str_fromlong (value_text, RTL_NUMBER_OF (value_text), value);
 
-	_r_config_setstring_ex (key_name, value_text, section_name);
+	_r_config_setstring (key_name, value_text, section_name);
 }
 
 VOID _r_config_setlong64 (
-	_In_ LPCWSTR key_name,
-	_In_ LONG64 value
-)
-{
-	_r_config_setlong64_ex (key_name, value, NULL);
-}
-
-VOID _r_config_setlong64_ex (
 	_In_ LPCWSTR key_name,
 	_In_ LONG64 value,
 	_In_opt_ LPCWSTR section_name
@@ -1422,18 +1303,10 @@ VOID _r_config_setlong64_ex (
 
 	_r_str_fromlong64 (value_text, RTL_NUMBER_OF (value_text), value);
 
-	_r_config_setstring_ex (key_name, value_text, section_name);
+	_r_config_setstring (key_name, value_text, section_name);
 }
 
 VOID _r_config_setulong (
-	_In_ LPCWSTR key_name,
-	_In_ ULONG value
-)
-{
-	_r_config_setulong_ex (key_name, value, NULL);
-}
-
-VOID _r_config_setulong_ex (
 	_In_ LPCWSTR key_name,
 	_In_ ULONG value,
 	_In_opt_ LPCWSTR section_name
@@ -1443,18 +1316,10 @@ VOID _r_config_setulong_ex (
 
 	_r_str_fromulong (value_text, RTL_NUMBER_OF (value_text), value);
 
-	_r_config_setstring_ex (key_name, value_text, section_name);
+	_r_config_setstring (key_name, value_text, section_name);
 }
 
 VOID _r_config_setulong64 (
-	_In_ LPCWSTR key_name,
-	_In_ ULONG64 value
-)
-{
-	_r_config_setulong64_ex (key_name, value, NULL);
-}
-
-VOID _r_config_setulong64_ex (
 	_In_ LPCWSTR key_name,
 	_In_ ULONG64 value,
 	_In_opt_ LPCWSTR section_name
@@ -1464,19 +1329,10 @@ VOID _r_config_setulong64_ex (
 
 	_r_str_fromulong64 (value_text, RTL_NUMBER_OF (value_text), value);
 
-	_r_config_setstring_ex (key_name, value_text, section_name);
+	_r_config_setstring (key_name, value_text, section_name);
 }
 
 VOID _r_config_setfont (
-	_In_ LPCWSTR key_name,
-	_In_ PLOGFONT logfont,
-	_In_ LONG dpi_value
-)
-{
-	_r_config_setfont_ex (key_name, logfont, dpi_value, NULL);
-}
-
-VOID _r_config_setfont_ex (
 	_In_ LPCWSTR key_name,
 	_In_ PLOGFONT logfont,
 	_In_ LONG dpi_value,
@@ -1494,7 +1350,7 @@ VOID _r_config_setfont_ex (
 		logfont->lfWeight
 	);
 
-	_r_config_setstring_ex (key_name, value_text, section_name);
+	_r_config_setstring (key_name, value_text, section_name);
 }
 
 VOID _r_config_setsize (
@@ -1513,18 +1369,10 @@ VOID _r_config_setsize (
 		size->cy
 	);
 
-	_r_config_setstring_ex (key_name, value_text, section_name);
+	_r_config_setstring (key_name, value_text, section_name);
 }
 
 VOID _r_config_setstringexpand (
-	_In_ LPCWSTR key_name,
-	_In_opt_ LPWSTR value
-)
-{
-	_r_config_setstringexpand_ex (key_name, value, NULL);
-}
-
-VOID _r_config_setstringexpand_ex (
 	_In_ LPCWSTR key_name,
 	_In_opt_ LPWSTR value,
 	_In_opt_ LPCWSTR section_name
@@ -1540,21 +1388,13 @@ VOID _r_config_setstringexpand_ex (
 		string = _r_str_environmentunexpandstring (&sr);
 	}
 
-	_r_config_setstring_ex (key_name, _r_obj_getstring (string), section_name);
+	_r_config_setstring (key_name, _r_obj_getstring (string), section_name);
 
 	if (string)
 		_r_obj_dereference (string);
 }
 
 VOID _r_config_setstring (
-	_In_ LPCWSTR key_name,
-	_In_opt_ LPCWSTR value
-)
-{
-	_r_config_setstring_ex (key_name, value, NULL);
-}
-
-VOID _r_config_setstring_ex (
 	_In_ LPCWSTR key_name,
 	_In_opt_ LPCWSTR value,
 	_In_opt_ LPCWSTR section_name
@@ -1604,7 +1444,7 @@ VOID _r_config_setstring_ex (
 		);
 	}
 
-	hash_code = _r_str_gethash2 (&section_string_full->sr, TRUE);
+	hash_code = _r_str_gethash (&section_string_full->sr, TRUE);
 
 	_r_obj_dereference (section_string_full);
 
@@ -1650,7 +1490,7 @@ VOID _r_locale_initialize ()
 	PR_STRING language_name;
 	PR_LIST locale_names;
 
-	language_name = _r_config_getstring (L"Language", NULL);
+	language_name = _r_config_getstring (L"Language", NULL, NULL);
 
 	if (language_name)
 	{
@@ -1723,7 +1563,7 @@ VOID _r_locale_apply (
 		_r_obj_swapreference (&app_global.locale.current_name, locale_name);
 	}
 
-	_r_config_setstring (L"Language", _r_obj_getstring (app_global.locale.current_name));
+	_r_config_setstring (L"Language", _r_obj_getstring (app_global.locale.current_name), NULL);
 
 	// refresh main window
 	hwindow = _r_app_gethwnd ();
@@ -1738,7 +1578,7 @@ VOID _r_locale_apply (
 	{
 		_r_wnd_sendmessage (hwindow, 0, RM_LOCALIZE, 0, 0);
 
-		_r_theme_initialize (hwindow, _r_theme_isenabled ()); // HACK!
+		_r_theme_initialize_ex (hwindow, _r_theme_isenabled ()); // HACK!
 	}
 }
 
@@ -1878,7 +1718,7 @@ PR_STRING _r_locale_getstring_ex (
 	{
 		hash_string = _r_format_string (L"%s\\%03d", app_global.locale.current_name->buffer, uid);
 
-		hash_code = _r_str_gethash2 (&hash_string->sr, TRUE);
+		hash_code = _r_str_gethash (&hash_string->sr, TRUE);
 
 		_r_queuedlock_acquireshared (&app_global.locale.lock);
 
@@ -1897,7 +1737,7 @@ PR_STRING _r_locale_getstring_ex (
 		{
 			hash_string = _r_format_string (L"%s\\%03d", app_global.locale.resource_name->buffer, uid);
 
-			hash_code = _r_str_gethash2 (&hash_string->sr, TRUE);
+			hash_code = _r_str_gethash (&hash_string->sr, TRUE);
 
 			_r_queuedlock_acquireshared (&app_global.locale.lock);
 
@@ -1981,7 +1821,7 @@ NTSTATUS _r_autorun_enable (
 	HANDLE hkey;
 	NTSTATUS status;
 
-	status = _r_reg_openkey (HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_WRITE, &hkey);
+	status = _r_reg_openkey (&hkey, HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_WRITE);
 
 	if (!NT_SUCCESS (status))
 		return status;
@@ -1991,7 +1831,7 @@ NTSTATUS _r_autorun_enable (
 		string = _r_obj_concatstrings (
 			3,
 			L"\"",
-			_r_sys_getimagepath (),
+			_r_sys_getimagepath ()->buffer,
 			L"\" -minimized"
 		);
 
@@ -2016,7 +1856,7 @@ NTSTATUS _r_autorun_enable (
 	if (hwnd)
 	{
 		if (!NT_SUCCESS (status))
-			_r_show_errormessage (hwnd, L"Could not configure autorun!", status, NULL, ET_NATIVE);
+			_r_show_errormessage (hwnd, L"Could not configure autorun!", NULL, status, ET_NATIVE);
 	}
 
 	return status;
@@ -2031,7 +1871,7 @@ BOOLEAN _r_autorun_isenabled ()
 	BOOLEAN is_enabled = FALSE;
 	NTSTATUS status;
 
-	status = _r_reg_openkey (HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_READ, &hkey);
+	status = _r_reg_openkey (&hkey, HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_READ);
 
 	if (NT_SUCCESS (status))
 	{
@@ -2096,6 +1936,7 @@ NTSTATUS _r_update_downloadupdate (
 	path = _r_app_getcachedirectory (TRUE);
 
 	status = _r_fs_createfile (
+		&hfile,
 		&update_component->cache_path->sr,
 		FILE_OVERWRITE_IF,
 		GENERIC_WRITE,
@@ -2103,8 +1944,7 @@ NTSTATUS _r_update_downloadupdate (
 		FILE_ATTRIBUTE_NORMAL | FILE_ATTRIBUTE_TEMPORARY,
 		0,
 		FALSE,
-		NULL,
-		&hfile
+		NULL
 	);
 
 	if (!NT_SUCCESS (status))
@@ -2122,7 +1962,7 @@ NTSTATUS _r_update_downloadupdate (
 	if (update_component->flags & PR_UPDATE_FLAG_FILE)
 	{
 		// copy required files
-		if (_r_fs_exists (&update_component->target_path->sr))
+		if (_r_fs_isexists (&update_component->target_path->sr))
 			_r_fs_deletefile (&update_component->target_path->sr, NULL);
 
 		// move target files
@@ -2132,7 +1972,7 @@ NTSTATUS _r_update_downloadupdate (
 			_r_fs_copyfile (&update_component->cache_path->sr, &update_component->target_path->sr, FALSE);
 
 		// remove if it exists
-		if (_r_fs_exists (&update_component->cache_path->sr))
+		if (_r_fs_isexists (&update_component->cache_path->sr))
 			_r_fs_deletefile (&update_component->cache_path->sr, NULL);
 
 		update_component->flags &= ~PR_UPDATE_FLAG_AVAILABLE;
@@ -2148,7 +1988,7 @@ NTSTATUS _r_update_downloadupdate (
 	return STATUS_SUCCESS;
 }
 
-NTSTATUS NTAPI _r_update_downloadthread (
+VOID NTAPI _r_update_downloadthread (
 	_In_ PVOID arglist
 )
 {
@@ -2220,11 +2060,9 @@ NTSTATUS NTAPI _r_update_downloadthread (
 	}
 
 	_r_update_navigate (update_info, buttons, 0, main_icon, str_content, NULL, status, ET_WINHTTP);
-
-	return STATUS_SUCCESS;
 }
 
-NTSTATUS NTAPI _r_update_checkthread (
+VOID NTAPI _r_update_checkthread (
 	_In_ PVOID arglist
 )
 {
@@ -2278,7 +2116,7 @@ NTSTATUS NTAPI _r_update_checkthread (
 		{
 			update_component = _r_obj_getarrayitem (update_info->components, i);
 
-			hash_code = _r_str_gethash2 (&update_component->short_name->sr, TRUE);
+			hash_code = _r_str_gethash (&update_component->short_name->sr, TRUE);
 			string = _r_obj_findhashtablepointer (string_table, hash_code);
 
 			_r_obj_movereference (&string_value, string);
@@ -2314,7 +2152,7 @@ NTSTATUS NTAPI _r_update_checkthread (
 			}
 			else if (update_component->flags & PR_UPDATE_FLAG_FILE)
 			{
-				if (_r_config_getboolean (L"IsAutoinstallUpdates", FALSE))
+				if (_r_config_getboolean (L"IsAutoinstallUpdates", FALSE, NULL))
 				{
 					status = _r_update_downloadupdate (update_info, update_component);
 
@@ -2393,7 +2231,7 @@ NTSTATUS NTAPI _r_update_checkthread (
 		}
 	}
 
-	_r_config_setlong64 (L"CheckUpdatesLast", _r_unixtime_now ());
+	_r_config_setlong64 (L"CheckUpdatesLast", _r_unixtime_now (), NULL);
 
 CleanupExit:
 
@@ -2402,15 +2240,13 @@ CleanupExit:
 	_r_obj_dereference (update_url);
 
 	_InterlockedDecrement (&update_info->lock);
-
-	return STATUS_SUCCESS;
 }
 
 VOID _r_update_enable (
 	_In_ BOOLEAN is_enable
 )
 {
-	_r_config_setlong (L"CheckUpdatesPeriod", is_enable ? APP_UPDATE_PERIOD : 0);
+	_r_config_setlong (L"CheckUpdatesPeriod", is_enable ? APP_UPDATE_PERIOD : 0, NULL);
 }
 
 _Success_ (return)
@@ -2422,7 +2258,7 @@ BOOLEAN _r_update_isenabled (
 	LONG64 current_timestamp;
 	LONG update_period;
 
-	update_period = _r_config_getlong (L"CheckUpdatesPeriod", APP_UPDATE_PERIOD);
+	update_period = _r_config_getlong (L"CheckUpdatesPeriod", APP_UPDATE_PERIOD, NULL);
 
 	if (update_period <= 0)
 		return FALSE;
@@ -2431,7 +2267,7 @@ BOOLEAN _r_update_isenabled (
 	{
 		current_timestamp = _r_unixtime_now ();
 
-		update_last_timestamp = _r_config_getlong64 (L"CheckUpdatesLast", 0);
+		update_last_timestamp = _r_config_getlong64 (L"CheckUpdatesLast", 0, NULL);
 
 		if ((current_timestamp - update_last_timestamp) <= _r_calc_hours2seconds (update_period))
 			return FALSE;
@@ -2465,7 +2301,7 @@ BOOLEAN _r_update_check (
 	if (!update_info->hsession)
 	{
 		if (hparent)
-			_r_show_errormessage (hparent, L"Internet session create failure!", NtLastError (), NULL, ET_WINHTTP);
+			_r_show_errormessage (hparent, L"Internet session create failure!", NULL, NtLastError (), ET_WINHTTP);
 
 		return FALSE;
 	}
@@ -2477,7 +2313,7 @@ BOOLEAN _r_update_check (
 	if (!NT_SUCCESS (status))
 	{
 		if (hparent)
-			_r_show_errormessage (hparent, L"Could not create thread!", status, NULL, ET_NATIVE);
+			_r_show_errormessage (hparent, L"Could not create thread!", NULL, status, ET_NATIVE);
 
 		return FALSE;
 	}
@@ -2559,7 +2395,7 @@ HRESULT CALLBACK _r_update_pagecallback (
 				{
 					if (update_info->is_clicked)
 					{
-						_r_config_setboolean (L"IsAutoinstallUpdates", TRUE);
+						_r_config_setboolean (L"IsAutoinstallUpdates", TRUE, NULL);
 
 						update_info->is_clicked = FALSE;
 					}
@@ -2577,7 +2413,7 @@ HRESULT CALLBACK _r_update_pagecallback (
 				}
 				else
 				{
-					_r_show_errormessage (hwnd, L"Could not create thread!", status, NULL, ET_NATIVE);
+					_r_show_errormessage (hwnd, L"Could not create thread!", NULL, status, ET_NATIVE);
 				}
 			}
 			else if (wparam == IDOK)
@@ -2632,7 +2468,7 @@ HRESULT CALLBACK _r_update_pagecallback (
 			//if (_r_theme_isenabled ())
 			//	_r_theme_initializetaskdialogtheme (hwnd, 0);
 
-			if (_r_sys_isosversiongreaterorequal (WINDOWS_11) && !_r_config_getboolean (L"IsWindowCornerRound", FALSE))
+			if (_r_sys_isosversiongreaterorequal (WINDOWS_11) && !_r_config_getboolean (L"IsWindowCornerRound", FALSE, NULL))
 				DwmSetWindowAttribute (hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &(DWM_WINDOW_CORNER_PREFERENCE){ DWMWCP_DONOTROUND }, sizeof (DWM_WINDOW_CORNER_PREFERENCE));
 
 			if (update_info->hthread)
@@ -2764,7 +2600,7 @@ VOID _r_update_addcomponent (
 	_In_ LPCWSTR full_name,
 	_In_ LPCWSTR short_name,
 	_In_ LPCWSTR version,
-	_In_ PR_STRING target_path,
+	_In_ PCR_STRINGREF target_path,
 	_In_ BOOLEAN is_installer
 )
 {
@@ -2774,7 +2610,7 @@ VOID _r_update_addcomponent (
 	update_component.full_name = _r_obj_createstring (full_name);
 	update_component.short_name = _r_obj_createstring (short_name);
 	update_component.current_version = _r_obj_createstring (version);
-	update_component.target_path = _r_obj_reference (target_path);
+	update_component.target_path = _r_obj_createstring2 ((PR_STRINGREF)target_path);
 
 	_r_str_generaterandom (rnd_string, RTL_NUMBER_OF (rnd_string), FALSE);
 
@@ -2820,7 +2656,7 @@ VOID _r_update_install (
 	PR_STRING cmd_string;
 	NTSTATUS status;
 
-	if (!_r_fs_exists (&update_component->cache_path->sr))
+	if (!_r_fs_isexists (&update_component->cache_path->sr))
 		return;
 
 	cmd_string = _r_format_string (L"\"%s\" /u /S /D=%s", update_component->cache_path->buffer, update_component->target_path->buffer);
@@ -2828,7 +2664,7 @@ VOID _r_update_install (
 	status = _r_sys_runasadmin (update_component->cache_path->buffer, cmd_string->buffer, NULL);
 
 	if (status != STATUS_SUCCESS)
-		_r_show_errormessage (hwnd, L"Could not install update!", status, update_component->cache_path->buffer, ET_NATIVE);
+		_r_show_errormessage (hwnd, L"Could not install update!", update_component->cache_path->buffer, status, ET_NATIVE);
 
 	_r_obj_dereference (cmd_string);
 }
@@ -2843,7 +2679,7 @@ BOOLEAN _r_log_isenabled (
 {
 	R_LOG_LEVEL log_level;
 
-	log_level = _r_config_getlong (L"ErrorLevel", LOG_LEVEL_DEBUG);
+	log_level = _r_config_getlong (L"ErrorLevel", LOG_LEVEL_DEBUG, NULL);
 
 	if (log_level == LOG_LEVEL_DISABLED)
 		return FALSE;
@@ -2863,6 +2699,7 @@ HANDLE _r_log_getfilehandle ()
 	NTSTATUS status;
 
 	status = _r_fs_createfile (
+		&hfile,
 		&_r_app_getlogpath ()->sr,
 		FILE_OPEN_IF,
 		GENERIC_WRITE,
@@ -2870,13 +2707,12 @@ HANDLE _r_log_getfilehandle ()
 		FILE_ATTRIBUTE_NORMAL,
 		FILE_WRITE_THROUGH | FILE_SEQUENTIAL_ONLY,
 		FALSE,
-		NULL,
-		&hfile
+		NULL
 	);
 
 	if (NT_SUCCESS (status))
 	{
-		status = _r_fs_getsize (NULL, hfile, &file_size);
+		status = _r_fs_getsize (NULL, hfile, &file_size.QuadPart);
 
 		if (NT_SUCCESS (status))
 		{
@@ -2889,7 +2725,7 @@ HANDLE _r_log_getfilehandle ()
 				_r_fs_writefile (hfile, PR_DEBUG_HEADER, (ULONG)(_r_str_getlength (PR_DEBUG_HEADER) * sizeof (WCHAR)));
 			}
 
-			_r_fs_setpos (hfile, &file_size);
+			_r_fs_setpos (hfile, file_size.QuadPart);
 		}
 	}
 
@@ -2900,8 +2736,8 @@ VOID _r_log (
 	_In_ R_LOG_LEVEL log_level,
 	_In_opt_ LPCGUID tray_guid,
 	_In_ LPCWSTR title,
-	_In_ LONG error_code,
-	_In_opt_ LPCWSTR description
+	_In_opt_ LPCWSTR description,
+	_In_ LONG error_code
 )
 {
 	PR_STRING error_string;
@@ -2953,11 +2789,11 @@ VOID _r_log (
 #if defined(APP_HAVE_TRAY)
 	if (tray_guid)
 	{
-		if (_r_config_getboolean (L"IsErrorNotificationsEnabled", TRUE))
+		if (_r_config_getboolean (L"IsErrorNotificationsEnabled", TRUE, NULL))
 		{
 			number = _r_log_leveltrayicon (log_level);
 
-			if (!_r_config_getboolean (L"IsNotificationsSound", TRUE))
+			if (!_r_config_getboolean (L"IsNotificationsSound", TRUE, NULL))
 				number |= NIIF_NOSOUND;
 
 			// check for timeout (sec.)
@@ -2988,7 +2824,7 @@ VOID _r_log_v (
 	_r_str_printf_v (string, RTL_NUMBER_OF (string), format, arg_ptr);
 	va_end (arg_ptr);
 
-	_r_log (log_level, tray_guid, title, error_code, string);
+	_r_log (log_level, tray_guid, title, string, error_code);
 }
 
 LPCWSTR _r_log_leveltostring (
@@ -3076,7 +2912,7 @@ VOID _r_report_error (
 #if defined(APP_CONSOLE)
 	_r_console_writestringformat (L"EXCEPTION: %s (%d, 0x%08" TEXT (PRIX32) L")!\r\n", string, status, status);
 #else
-	_r_show_errormessage (NULL, title, status, string, type);
+	_r_show_errormessage (NULL, title, string, status, type);
 #endif // APP_CONSOLE
 }
 
@@ -3158,7 +2994,7 @@ BOOLEAN _r_show_confirmmessage (
 	BOOL is_flagchecked = FALSE;
 	HRESULT status;
 
-	if (config_key && !_r_config_getboolean (config_key, TRUE))
+	if (config_key && !_r_config_getboolean (config_key, TRUE, NULL))
 		return TRUE;
 
 	tdc.cbSize = sizeof (tdc);
@@ -3193,7 +3029,7 @@ BOOLEAN _r_show_confirmmessage (
 		if (command_id == IDYES)
 		{
 			if (config_key && is_flagchecked)
-				_r_config_setboolean (config_key, FALSE);
+				_r_config_setboolean (config_key, FALSE, NULL);
 
 			return TRUE;
 		}
@@ -3205,8 +3041,8 @@ BOOLEAN _r_show_confirmmessage (
 NTSTATUS _r_show_errormessage (
 	_In_opt_ HWND hwnd,
 	_In_opt_ LPCWSTR title,
-	_In_ LONG error_code,
 	_In_opt_ LPCWSTR description,
+	_In_ LONG error_code,
 	_In_ R_ERROR_TYPE type
 )
 {
@@ -3272,7 +3108,7 @@ NTSTATUS _r_show_errormessage (
 	tdc.pszFooter = APP_FAILED_MESSAGE_FOOTER;
 	tdc.pfCallback = &_r_msg_callback;
 
-	if (_r_fs_exists (&path->sr))
+	if (_r_fs_isexists (&path->sr))
 	{
 		// add "Crash dumps" button
 		td_buttons[btn_cnt].pszButtonText = L"Crash dumps";
@@ -3401,7 +3237,7 @@ VOID _r_window_restoreposition (
 	LONG_PTR style;
 	LONG dpi_value;
 
-	if (!_r_wnd_getposition (hwnd, &rectangle_current))
+	if (!_r_wnd_getwindowrect (hwnd, &rectangle_current))
 		return;
 
 	style = _r_wnd_getstyle (hwnd, GWL_STYLE);
@@ -3423,7 +3259,7 @@ VOID _r_window_restoreposition (
 		rectangle_new.size = rectangle_current.size;
 	}
 
-	_r_wnd_adjustrectangletoworkingarea (&rectangle_new, NULL);
+	_r_wnd_adjustrectangletoworkingarea (NULL, &rectangle_new);
 
 	_r_wnd_setposition (hwnd, &rectangle_new.position, (style & WS_SIZEBOX) ? &rectangle_new.size : NULL);
 
@@ -3432,7 +3268,7 @@ VOID _r_window_restoreposition (
 		// HACK!!! Do not maximize main window!
 		if (_r_str_compare (window_name, L"window", TRUE) != 0)
 		{
-			if (_r_config_getboolean_ex (L"IsMaximized", FALSE, window_name))
+			if (_r_config_getboolean (L"IsMaximized", FALSE, window_name))
 				ShowWindow (hwnd, SW_SHOWMAXIMIZED);
 		}
 	}
@@ -3461,7 +3297,7 @@ VOID _r_window_saveposition (
 	is_maximized = (placement.showCmd == SW_MAXIMIZE) || (placement.showCmd == SW_SHOWMINIMIZED);
 
 	if (style & WS_MAXIMIZEBOX)
-		_r_config_setboolean_ex (L"IsMaximized", is_maximized, window_name);
+		_r_config_setboolean (L"IsMaximized", is_maximized, window_name);
 
 	_r_wnd_recttorectangle (&rectangle, &placement.rcNormalPosition);
 
@@ -3579,7 +3415,7 @@ VOID _r_settings_createwindow (
 			if (!ptr_page->dlg_id)
 				continue;
 
-			status = _r_res_loadresource (_r_sys_getimagebase (), RT_DIALOG, MAKEINTRESOURCE (ptr_page->dlg_id), 0, &dlg_buffer);
+			status = _r_res_loadresource (&dlg_buffer, _r_sys_getimagebase (), RT_DIALOG, MAKEINTRESOURCE (ptr_page->dlg_id), 0);
 
 			if (!NT_SUCCESS (status))
 				continue;
@@ -3619,7 +3455,7 @@ VOID _r_settings_createwindow (
 	buffer_ptr = buffer;
 
 	if (dlg_id)
-		_r_config_setlong (L"SettingsLastPage", dlg_id);
+		_r_config_setlong (L"SettingsLastPage", dlg_id, NULL);
 
 	if (dlg_proc)
 		app_global.settings.wnd_proc = dlg_proc;
@@ -3805,7 +3641,7 @@ INT_PTR CALLBACK _r_settings_wndproc (
 			_r_wnd_center (hwnd, GetParent (hwnd));
 
 			// configure navigation control
-			dlg_id = _r_config_getlong (L"SettingsLastPage", 0);
+			dlg_id = _r_config_getlong (L"SettingsLastPage", 0, NULL);
 
 			for (ULONG_PTR i = 0; i < _r_obj_getarraysize (app_global.settings.page_list); i++)
 			{
@@ -3849,7 +3685,7 @@ INT_PTR CALLBACK _r_settings_wndproc (
 
 			_r_wnd_sendmessage (hwnd, 0, RM_LOCALIZE, 0, 0);
 
-			_r_theme_initialize (hwnd, _r_theme_isenabled ());
+			_r_theme_initialize_ex (hwnd, _r_theme_isenabled ());
 
 			break;
 		}
@@ -3982,7 +3818,7 @@ INT_PTR CALLBACK _r_settings_wndproc (
 
 			app_global.settings.hwnd = NULL;
 
-			_r_wnd_top (_r_app_gethwnd (), _r_config_getboolean (L"AlwaysOnTop", FALSE));
+			_r_wnd_top (_r_app_gethwnd (), _r_config_getboolean (L"AlwaysOnTop", FALSE, NULL));
 
 			break;
 		}
@@ -4023,7 +3859,7 @@ INT_PTR CALLBACK _r_settings_wndproc (
 					if (!ptr_page || !ptr_page->hwnd || _r_wnd_isvisible (ptr_page->hwnd, FALSE))
 						break;
 
-					_r_config_setlong (L"SettingsLastPage", ptr_page->dlg_id);
+					_r_config_setlong (L"SettingsLastPage", ptr_page->dlg_id, NULL);
 
 					_r_tab_adjustchild (hwnd, ctrl_id, ptr_page->hwnd);
 
@@ -4051,7 +3887,7 @@ INT_PTR CALLBACK _r_settings_wndproc (
 					if (!ptr_page_new || !ptr_page_new->hwnd || _r_wnd_isvisible (ptr_page_new->hwnd, FALSE))
 						break;
 
-					_r_config_setlong (L"SettingsLastPage", ptr_page_new->dlg_id);
+					_r_config_setlong (L"SettingsLastPage", ptr_page_new->dlg_id, NULL);
 
 					_r_settings_adjustchild (hwnd, IDC_NAV, ptr_page_new->hwnd);
 
@@ -4122,7 +3958,7 @@ INT_PTR CALLBACK _r_settings_wndproc (
 					// made backup of existing configuration
 					path = _r_app_getconfigpath ();
 
-					_r_path_makebackup (path, TRUE);
+					_r_path_makebackup (&path->sr, TRUE);
 
 					// reinitialize configuration
 					_r_config_initialize (); // reload config
@@ -4227,7 +4063,7 @@ HRESULT _r_skipuac_checkmodulepath (
 	// check path is for current module
 	PathUnquoteSpacesW (task_path);
 
-	if (_r_str_compare (task_path, _r_sys_getimagepath (), TRUE) != 0)
+	if (_r_str_compare (task_path, _r_sys_getimagepath ()->buffer, TRUE) != 0)
 		status = SCHED_E_INVALID_TASK;
 
 CleanupExit:
@@ -4330,7 +4166,7 @@ HRESULT _r_skipuac_enable (
 
 	if (hwnd && is_enable)
 	{
-		if (!_r_path_issecurelocation (_r_sys_getimagepath ()))
+		if (!_r_path_issecurelocation (_r_sys_getimagepath ()->buffer))
 		{
 			if (!_r_show_confirmmessage (hwnd, APP_SECURITY_TITLE, APP_WARNING_UAC_TEXT, NULL, FALSE))
 				return E_ABORT;
@@ -4441,7 +4277,7 @@ HRESULT _r_skipuac_enable (
 		if (FAILED (status))
 			goto CleanupExit;
 
-		task_path = SysAllocString (_r_sys_getimagepath ());
+		task_path = SysAllocString (_r_sys_getimagepath ()->buffer);
 		task_directory = SysAllocString (_r_app_getdirectory ()->buffer);
 		task_args = SysAllocString (L"$(Arg0)");
 
@@ -4525,7 +4361,7 @@ CleanupExit:
 		ITaskService_Release (task_service);
 
 	if (hwnd && FAILED (status))
-		_r_show_errormessage (hwnd, L"Could not configure task scheduler!", status, NULL, ET_WINDOWS);
+		_r_show_errormessage (hwnd, L"Could not configure task scheduler!", NULL, status, ET_WINDOWS);
 
 	return status;
 }
@@ -4684,9 +4520,9 @@ VOID _r_theme_enable (
 	_In_ BOOLEAN is_enable
 )
 {
-	_r_config_setboolean (L"IsDarkThemeEnabled", is_enable);
+	_r_config_setboolean (L"IsDarkThemeEnabled", is_enable, NULL);
 
-	_r_theme_initialize (hwnd, is_enable);
+	_r_theme_initialize_ex (hwnd, is_enable);
 }
 
 BOOL CALLBACK _r_theme_enumchildwindows (
@@ -4712,7 +4548,7 @@ BOOL CALLBACK _r_theme_enumchildwindows (
 
 	if (_r_str_isequal2 (&class_name->sr, L"#32770", TRUE))
 	{
-		_r_theme_initialize (hwnd, is_enable);
+		_r_theme_initialize_ex (hwnd, is_enable);
 	}
 	else if (_r_str_isequal2 (&class_name->sr, L"DirectUIHWND", TRUE))
 	{
@@ -4883,7 +4719,7 @@ BOOL CALLBACK _r_theme_enumchildwindows (
 	return TRUE;
 }
 
-VOID _r_theme_initialize (
+VOID _r_theme_initialize_ex (
 	_In_ HWND hwnd,
 	_In_ BOOLEAN is_enable
 )
@@ -4899,7 +4735,7 @@ VOID _r_theme_initialize (
 	{
 		if (_r_sys_isosversiongreaterorequal (WINDOWS_10_RS5))
 		{
-			status = _r_sys_loadlibrary2 (L"uxtheme.dll", 0, &huxtheme);
+			status = _r_sys_loadlibrary2 (&huxtheme, L"uxtheme.dll", 0);
 
 			if (NT_SUCCESS (status))
 			{
@@ -4970,7 +4806,7 @@ VOID _r_theme_initializecontext (
 
 BOOLEAN _r_theme_isenabled ()
 {
-	return _r_config_getboolean (L"IsDarkThemeEnabled", _r_wnd_isdarkmodeenabled ());
+	return _r_config_getboolean (L"IsDarkThemeEnabled", _r_wnd_isdarkmodeenabled (), NULL);
 }
 
 VOID _r_theme_setwindowframe (
@@ -4986,12 +4822,12 @@ VOID _r_theme_setwindowframe (
 
 	if (_r_sys_isosversiongreaterorequal (WINDOWS_11))
 	{
-		if (_r_config_getboolean (L"IsWindowBorderEnabled", TRUE))
+		if (_r_config_getboolean (L"IsWindowBorderEnabled", TRUE, NULL))
 			DwmSetWindowAttribute (hwnd, DWMWA_BORDER_COLOR, &(COLORREF){ is_enable ? WND_BORDER_CLR : DWMWA_COLOR_DEFAULT}, sizeof (COLORREF));
 
 		DwmSetWindowAttribute (hwnd, DWMWA_CAPTION_COLOR, &(COLORREF){ is_enable ? WND_BACKGROUND_CLR : DWMWA_COLOR_DEFAULT}, sizeof (COLORREF));
 
-		if (_r_sys_isosversiongreaterorequal (WINDOWS_11) && !_r_config_getboolean (L"IsWindowCornerRound", FALSE))
+		if (_r_sys_isosversiongreaterorequal (WINDOWS_11) && !_r_config_getboolean (L"IsWindowCornerRound", FALSE, NULL))
 			DwmSetWindowAttribute (hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &(DWM_WINDOW_CORNER_PREFERENCE){ DWMWCP_DONOTROUND }, sizeof (DWM_WINDOW_CORNER_PREFERENCE));
 	}
 
@@ -6602,7 +6438,7 @@ LRESULT CALLBACK _r_theme_drawcheckbox (
 				}
 			}
 
-			is_checked = _r_ctrl_isbuttonchecked (draw_info->hdr.hwndFrom, 0);
+			is_checked = _r_button_ischecked (draw_info->hdr.hwndFrom, 0);
 
 			// states of BP_CHECKBOX and BP_RADIOBUTTON are the same
 			if ((draw_info->uItemState & CDIS_DISABLED) == CDIS_DISABLED)

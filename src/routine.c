@@ -186,8 +186,7 @@ PR_STRING _r_format_filetime (
 
 _Ret_maybenull_
 PR_STRING _r_format_interval (
-	_In_ LONG64 seconds,
-	_In_ BOOLEAN is_precise
+	_In_ LONG64 seconds
 )
 {
 	PR_STRING string;
@@ -205,7 +204,7 @@ PR_STRING _r_format_interval (
 
 	string = _r_obj_createstring_ex (NULL, buffer_length * sizeof (WCHAR));
 
-	return_length = StrFromTimeIntervalW (string->buffer, buffer_length, seconds32, is_precise ? 3 : 1);
+	return_length = StrFromTimeIntervalW (string->buffer, buffer_length, seconds32, 1);
 
 	if (return_length)
 	{
@@ -271,7 +270,7 @@ PR_STRING _r_format_unixtime (
 	FILETIME file_time;
 	PR_STRING string;
 
-	_r_unixtime_to_filetime (unixtime, &file_time);
+	_r_unixtime_to_filetime (&file_time, unixtime);
 
 	if (!flags)
 		flags = FDTF_DEFAULT;
@@ -1451,7 +1450,7 @@ VOID _r_workqueue_destroyitem (
 	_r_freelist_deleteitem (free_list, work_queue_item);
 }
 
-NTSTATUS NTAPI _r_workqueue_threadproc (
+VOID NTAPI _r_workqueue_threadproc (
 	_In_ PVOID arglist
 )
 {
@@ -1543,8 +1542,6 @@ NTSTATUS NTAPI _r_workqueue_threadproc (
 	}
 
 	_r_protection_release (&work_queue->rundown_protect);
-
-	return STATUS_SUCCESS;
 }
 
 VOID NTAPI _r_workqueue_queueitem (
@@ -2775,14 +2772,6 @@ PR_LIST _r_obj_createlist (
 
 VOID _r_obj_addlistitem (
 	_Inout_ PR_LIST list_node,
-	_In_opt_ PVOID list_item
-)
-{
-	_r_obj_addlistitem_ex (list_node, list_item, NULL);
-}
-
-VOID _r_obj_addlistitem_ex (
-	_Inout_ PR_LIST list_node,
 	_In_opt_ PVOID list_item,
 	_Out_opt_ PULONG_PTR new_index_ptr
 )
@@ -3139,7 +3128,7 @@ _Success_ (return)
 BOOLEAN _r_obj_enumhashtable (
 	_In_ PR_HASHTABLE hashtable,
 	_Out_opt_ PVOID_PTR entry_ptr,
-	_Out_opt_ PULONG_PTR hash_code_ptr,
+	_Out_opt_ PULONG hash_code_ptr,
 	_Inout_ PULONG_PTR enum_key
 )
 {
@@ -3157,7 +3146,7 @@ BOOLEAN _r_obj_enumhashtable (
 				*entry_ptr = &hashtable_entry->body;
 
 			if (hash_code_ptr)
-				*hash_code_ptr = hashtable_entry->hash_code;
+				*hash_code_ptr = (ULONG)hashtable_entry->hash_code;
 
 			return TRUE;
 		}
@@ -3336,7 +3325,7 @@ _Success_ (return)
 BOOLEAN _r_obj_enumhashtablepointer (
 	_In_ PR_HASHTABLE hashtable,
 	_Out_opt_ PVOID_PTR entry_ptr,
-	_Out_opt_ PULONG_PTR hash_code_ptr,
+	_Out_opt_ PULONG hash_code_ptr,
 	_Inout_ PULONG_PTR enum_key
 )
 {
@@ -3531,7 +3520,7 @@ NTSTATUS _r_fs_clearfile (
 	LARGE_INTEGER size = {0};
 
 	_r_fs_setsize (hfile, &size);
-	_r_fs_setpos (hfile, &size);
+	_r_fs_setpos (hfile, size.QuadPart);
 
 	return _r_fs_flushfile (hfile);
 }
@@ -3603,6 +3592,7 @@ NTSTATUS _r_fs_createdirectory (
 				if (!_r_fs_isdirectory (&directory_name->sr))
 				{
 					status = _r_fs_createfile (
+						&hfile,
 						&directory_name->sr,
 						FILE_CREATE,
 						FILE_LIST_DIRECTORY,
@@ -3610,8 +3600,7 @@ NTSTATUS _r_fs_createdirectory (
 						FILE_ATTRIBUTE_NORMAL,
 						FILE_OPEN_FOR_BACKUP_INTENT,
 						TRUE,
-						NULL,
-						&hfile
+						NULL
 					);
 
 					if (NT_SUCCESS (status))
@@ -3630,15 +3619,15 @@ NTSTATUS _r_fs_createdirectory (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_fs_createfile (
-	_In_ PR_STRINGREF path,
+	_Out_ PHANDLE out_buffer,
+	_In_ PCR_STRINGREF path,
 	_In_ ULONG create_disposition,
 	_In_ ACCESS_MASK desired_access,
 	_In_opt_ ULONG share_access,
 	_In_opt_ ULONG file_attributes,
 	_In_opt_ ULONG create_option,
 	_In_ BOOLEAN is_directory,
-	_In_opt_ PLARGE_INTEGER allocation_size,
-	_Out_ PHANDLE out_buffer
+	_In_opt_ PLARGE_INTEGER allocation_size
 )
 {
 	OBJECT_ATTRIBUTES oa = {0};
@@ -3647,7 +3636,7 @@ NTSTATUS _r_fs_createfile (
 	HANDLE hfile;
 	NTSTATUS status;
 
-	status = _r_fs_dospathnametontpathname (path, &nt_path);
+	status = _r_fs_dospathnametontpathname ((PR_STRINGREF)path, &nt_path);
 
 	if (!NT_SUCCESS (status))
 	{
@@ -3711,7 +3700,7 @@ NTSTATUS _r_fs_copyfile (
 	if (!NT_SUCCESS (status))
 		return status;
 
-	status = _r_fs_openfile (path_from, FILE_GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, FALSE, &hfile_src);
+	status = _r_fs_openfile (&hfile_src, path_from, FILE_GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, FALSE);
 
 	if (!NT_SUCCESS (status))
 		return status;
@@ -3726,6 +3715,7 @@ NTSTATUS _r_fs_copyfile (
 	}
 
 	status = _r_fs_createfile (
+		&hfile_dst,
 		path_to,
 		is_failifexists ? FILE_CREATE : FILE_OVERWRITE_IF,
 		FILE_GENERIC_WRITE,
@@ -3733,8 +3723,7 @@ NTSTATUS _r_fs_copyfile (
 		attributes,
 		FILE_SEQUENTIAL_ONLY,
 		FALSE,
-		NULL,
-		&hfile_dst
+		NULL
 	);
 
 	if (!NT_SUCCESS (status))
@@ -3820,6 +3809,7 @@ NTSTATUS _r_fs_deletedirectory (
 	NTSTATUS status;
 
 	status = _r_fs_createfile (
+		&hdirectory,
 		path,
 		FILE_OPEN,
 		FILE_WRITE_ATTRIBUTES | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | DELETE,
@@ -3827,8 +3817,7 @@ NTSTATUS _r_fs_deletedirectory (
 		FILE_ATTRIBUTE_NORMAL,
 		FILE_OPEN_FOR_BACKUP_INTENT | FILE_OPEN_REPARSE_POINT,
 		TRUE,
-		NULL,
-		&hdirectory
+		NULL
 	);
 
 	if (!NT_SUCCESS (status))
@@ -3884,7 +3873,7 @@ NTSTATUS _r_fs_deletefile (
 
 	if (path && !hfile)
 	{
-		status = _r_fs_openfile (path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, FALSE, &hfile_new);
+		status = _r_fs_openfile (&hfile_new, path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, FALSE);
 
 		if (!NT_SUCCESS (status))
 		{
@@ -3934,7 +3923,7 @@ HRESULT _r_fs_deleterecycle (
 	PR_STRINGREF sr;
 	HRESULT status;
 
-	if (!_r_fs_exists (path))
+	if (!_r_fs_isexists (path))
 		return E_NOT_SET;
 
 	// vista+
@@ -4035,7 +4024,7 @@ NTSTATUS _r_fs_dospathnametontpathname (
 		// win10rs1+
 		if (_r_sys_isosversiongreaterorequal (WINDOWS_10_RS1) && NtCurrentPeb ()->IsLongPathAwareProcess) // RtlAreLongPathsEnabled ()
 		{
-			status = _r_sys_loadlibrary2 (L"ntdll.dll", 0, &hntdll);
+			status = _r_sys_loadlibrary2 (&hntdll, L"ntdll.dll", 0);
 
 			if (NT_SUCCESS (status))
 			{
@@ -4100,12 +4089,12 @@ NTSTATUS _r_fs_enumfiles (
 	if (!hdirectory)
 	{
 		status = _r_fs_openfile (
+			&hdirectory_new,
 			path,
 			GENERIC_READ | FILE_LIST_DIRECTORY,
 			FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 			0,
-			TRUE,
-			&hdirectory_new
+			TRUE
 		);
 
 		if (!NT_SUCCESS (status))
@@ -4211,20 +4200,47 @@ NTSTATUS _r_fs_enumfiles (
 }
 
 _Success_ (return)
-BOOLEAN _r_fs_exists (
-	_In_ PR_STRINGREF path
+BOOLEAN _r_fs_isexists (
+	_In_ PCR_STRINGREF path
 )
 {
 	ULONG attributes;
 	NTSTATUS status;
 
-	status = _r_fs_getattributes (path, &attributes);
+	status = _r_fs_getattributes ((PR_STRINGREF)path, &attributes);
 
 	if (NT_SUCCESS (status) || status == STATUS_SHARING_VIOLATION || status == STATUS_ACCESS_DENIED)
 		return TRUE;
 
 	return FALSE;
 }
+NTSTATUS _r_fs_createhardlink (
+	_In_ PCR_STRINGREF source_path,
+	_In_ PCR_STRINGREF link_path
+)
+{
+	PR_STRING source_string;
+	PR_STRING link_string;
+	NTSTATUS status;
+
+	source_string = _r_obj_createstring2 ((PR_STRINGREF)source_path);
+	link_string = _r_obj_createstring2 ((PR_STRINGREF)link_path);
+
+	if (CreateHardLinkW (link_string->buffer, source_string->buffer, NULL))
+	{
+		status = STATUS_SUCCESS;
+	}
+	else
+	{
+		status = _r_sys_doserrortontstatus (GetLastError ());
+	}
+
+	_r_obj_dereference (source_string);
+	_r_obj_dereference (link_string);
+
+	return status;
+}
+
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_fs_flushfile (
@@ -4337,7 +4353,7 @@ NTSTATUS _r_fs_getdiskinformation (
 
 	if (!hfile && path)
 	{
-		status = _r_fs_openfile (path, FILE_GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, TRUE, &hfile_new);
+		status = _r_fs_openfile (&hfile_new, path, FILE_GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, TRUE);
 
 		if (!NT_SUCCESS (status))
 			return status;
@@ -4444,7 +4460,7 @@ NTSTATUS _r_fs_getdiskspace (
 
 	if (!hfile && path)
 	{
-		status = _r_fs_openfile (path, FILE_GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, TRUE, &hfile_new);
+		status = _r_fs_openfile (&hfile_new, path, FILE_GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, TRUE);
 
 		if (!NT_SUCCESS (status))
 			return status;
@@ -4578,7 +4594,7 @@ NTSTATUS _r_fs_getsecurityinfo (
 
 	if (!hfile && path)
 	{
-		status = _r_fs_openfile (path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, FALSE, &hfile_new);
+		status = _r_fs_openfile (&hfile_new, path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, FALSE);
 
 		if (!NT_SUCCESS (status))
 			return status;
@@ -4628,7 +4644,7 @@ _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_fs_getsize (
 	_In_opt_ PR_STRINGREF path,
 	_In_opt_ HANDLE hfile,
-	_Out_ PLARGE_INTEGER out_buffer
+	_Out_ PLONG64 out_buffer
 )
 {
 	FILE_STANDARD_INFORMATION info = {0};
@@ -4636,14 +4652,14 @@ NTSTATUS _r_fs_getsize (
 	HANDLE hfile_new = NULL;
 	NTSTATUS status;
 
-	RtlZeroMemory (out_buffer, sizeof (LARGE_INTEGER));
+	*out_buffer = 0;
 
 	if (!hfile && !path)
 		return STATUS_INVALID_PARAMETER_MIX;
 
 	if (!hfile && path)
 	{
-		status = _r_fs_openfile (path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, FALSE, &hfile_new);
+		status = _r_fs_openfile (&hfile_new, path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, FALSE);
 
 		if (!NT_SUCCESS (status))
 			return status;
@@ -4654,7 +4670,7 @@ NTSTATUS _r_fs_getsize (
 	status = NtQueryInformationFile (hfile, &isb, &info, sizeof (info), FileStandardInformation);
 
 	if (NT_SUCCESS (status))
-		RtlCopyMemory (out_buffer, &info.EndOfFile, sizeof (LARGE_INTEGER));
+		*out_buffer = info.EndOfFile.QuadPart;
 
 	if (hfile_new)
 		NtClose (hfile_new);
@@ -4672,7 +4688,7 @@ NTSTATUS _r_fs_getsize2 (
 	LARGE_INTEGER li;
 	NTSTATUS status;
 
-	status = _r_fs_getsize (path, hfile, &li);
+	status = _r_fs_getsize (path, hfile, &li.QuadPart);
 
 	if (NT_SUCCESS (status))
 	{
@@ -4744,12 +4760,12 @@ BOOLEAN _r_fs_isfileused (
 	NTSTATUS status;
 
 	status = _r_fs_openfile (
+		&hfile,
 		path,
 		GENERIC_WRITE | GENERIC_READ,
 		0,
 		FILE_SEQUENTIAL_ONLY,
-		FALSE,
-		&hfile
+		FALSE
 	);
 
 	if (NT_SUCCESS (status))
@@ -4800,6 +4816,7 @@ NTSTATUS _r_fs_movefile (
 		goto CleanupExit;
 
 	status = _r_fs_createfile (
+		&hfile,
 		path_from,
 		FILE_OPEN,
 		FILE_GENERIC_READ | DELETE,
@@ -4807,8 +4824,7 @@ NTSTATUS _r_fs_movefile (
 		0,
 		(attributes & FILE_ATTRIBUTE_DIRECTORY) ? 0 : FILE_SEQUENTIAL_ONLY,
 		(attributes & FILE_ATTRIBUTE_DIRECTORY) ? TRUE : FALSE,
-		NULL,
-		&hfile
+		NULL
 	);
 
 	if (!NT_SUCCESS (status))
@@ -4846,12 +4862,12 @@ CleanupExit:
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_fs_openfile (
-	_In_ PR_STRINGREF path,
+	_Out_ PHANDLE out_buffer,
+	_In_ PCR_STRINGREF path,
 	_In_ ACCESS_MASK desired_access,
 	_In_opt_ ULONG share_access,
 	_In_opt_ ULONG open_options,
-	_In_ BOOLEAN is_directory,
-	_Out_ PHANDLE out_buffer
+	_In_ BOOLEAN is_directory
 )
 {
 	OBJECT_ATTRIBUTES oa = {0};
@@ -4861,7 +4877,7 @@ NTSTATUS _r_fs_openfile (
 	ULONG create_option = 0;
 	NTSTATUS status;
 
-	status = _r_fs_dospathnametontpathname (path, &nt_path);
+	status = _r_fs_dospathnametontpathname ((PR_STRINGREF)path, &nt_path);
 
 	if (!NT_SUCCESS (status))
 	{
@@ -4944,7 +4960,7 @@ NTSTATUS _r_fs_readbytes (
 	ULONG allocated_length;
 	NTSTATUS status;
 
-	status = _r_fs_getsize (NULL, hfile, &file_size);
+	status = _r_fs_getsize (NULL, hfile, &file_size.QuadPart);
 
 	if (!NT_SUCCESS (status))
 	{
@@ -5024,12 +5040,12 @@ NTSTATUS _r_fs_setattributes (
 	if (path && !hfile)
 	{
 		status = _r_fs_openfile (
+			&hfile_new,
 			path,
 			FILE_WRITE_ATTRIBUTES,
 			FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 			FILE_OPEN_FOR_BACKUP_INTENT | FILE_OPEN_REPARSE_POINT,
-			FALSE,
-			&hfile_new
+			FALSE
 		);
 
 		if (!NT_SUCCESS (status))
@@ -5066,14 +5082,14 @@ NTSTATUS _r_fs_setcurrentdirectory (
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_fs_setpos (
 	_In_ HANDLE hfile,
-	_In_ PLARGE_INTEGER new_pos
+	_In_ LONG64 new_pos
 )
 {
 	FILE_POSITION_INFORMATION info = {0};
 	IO_STATUS_BLOCK isb;
 	NTSTATUS status;
 
-	RtlCopyMemory (&info.CurrentByteOffset, new_pos, sizeof (LARGE_INTEGER));
+	info.CurrentByteOffset.QuadPart = new_pos;
 
 	status = NtSetInformationFile (hfile, &isb, &info, sizeof (info), FilePositionInformation);
 
@@ -5210,12 +5226,12 @@ PR_STRING _r_path_find (
 	PR_STRING string;
 	NTSTATUS status;
 
-	if (_r_fs_exists (path))
+	if (_r_fs_isexists (path))
 		return _r_obj_createstring2 (path);
 
 	if (path->buffer[0] == L'%')
 	{
-		status = _r_str_environmentexpandstring (NULL, path, &string);
+		status = _r_str_environmentexpandstring (&string, NULL, path);
 
 		if (!NT_SUCCESS (status))
 			return NULL;
@@ -5236,9 +5252,9 @@ PR_STRING _r_path_find (
 }
 
 BOOLEAN _r_path_geticon (
-	_In_ PR_STRINGREF path,
-	_Out_opt_ PLONG out_icon_id,
-	_Out_opt_ HICON_PTR out_hicon
+	_In_ PCR_STRINGREF path,
+	_Out_opt_ HICON_PTR out_hicon,
+	_Out_opt_ PLONG out_icon_id
 )
 {
 	SHFILEINFO shfi = {0};
@@ -5264,13 +5280,13 @@ BOOLEAN _r_path_geticon (
 		*out_hicon = NULL;
 	}
 
-	if (_r_str_isnullterminated (path))
+	if (_r_str_isnullterminated ((PR_STRINGREF)path))
 	{
-		sr = path;
+		sr = (PR_STRINGREF)path;
 	}
 	else
 	{
-		string = _r_obj_createstring2 (path);
+		string = _r_obj_createstring2 ((PR_STRINGREF)path);
 
 		sr = &string->sr;
 	}
@@ -5609,7 +5625,7 @@ BOOLEAN _r_path_issecurelocation (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_path_makebackup (
-	_In_ PR_STRING path,
+	_In_ PCR_STRINGREF path,
 	_In_ BOOLEAN is_removesourcefile
 )
 {
@@ -5621,7 +5637,7 @@ NTSTATUS _r_path_makebackup (
 	PR_STRING directory;
 	NTSTATUS status;
 
-	_r_obj_initializestringref2 (&directory_part, &path->sr);
+	_r_obj_initializestringref2 (&directory_part, (PR_STRINGREF)path);
 
 	_r_path_getpathinfo (&directory_part, &directory_part, &basename_part);
 
@@ -5641,24 +5657,24 @@ NTSTATUS _r_path_makebackup (
 		L".bak"
 	);
 
-	if (_r_fs_exists (&new_path->sr))
+	if (_r_fs_isexists (&new_path->sr))
 		_r_fs_deletefile (&new_path->sr, NULL);
 
 	if (is_removesourcefile)
 	{
-		status = _r_fs_movefile (&path->sr, &new_path->sr, FALSE);
+		status = _r_fs_movefile ((PR_STRINGREF)path, &new_path->sr, FALSE);
 
 		if (!NT_SUCCESS (status))
 		{
-			status = _r_fs_copyfile (&path->sr, &new_path->sr, FALSE);
+			status = _r_fs_copyfile ((PR_STRINGREF)path, &new_path->sr, FALSE);
 
 			if (NT_SUCCESS (status))
-				_r_fs_deletefile (&path->sr, NULL);
+				_r_fs_deletefile ((PR_STRINGREF)path, NULL);
 		}
 	}
 	else
 	{
-		status = _r_fs_copyfile (&path->sr, &new_path->sr, FALSE);
+		status = _r_fs_copyfile ((PR_STRINGREF)path, &new_path->sr, FALSE);
 	}
 
 	_r_obj_dereference (directory);
@@ -6108,7 +6124,7 @@ PR_STRING _r_path_resolvenetworkprefix (
 	ULONG_PTR prefix_length;
 	NTSTATUS status;
 
-	status = _r_reg_openkey (HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control\\NetworkProvider\\Order", 0, KEY_READ, &hkey);
+	status = _r_reg_openkey (&hkey, HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control\\NetworkProvider\\Order", 0, KEY_READ);
 
 	if (!NT_SUCCESS (status))
 		return NULL;
@@ -6132,7 +6148,7 @@ PR_STRING _r_path_resolvenetworkprefix (
 					&provider_part_sr
 				);
 
-				status = _r_reg_openkey (HKEY_LOCAL_MACHINE, service_key->buffer, 0, KEY_READ, &hsvckey);
+				status = _r_reg_openkey (&hsvckey, HKEY_LOCAL_MACHINE, service_key->buffer, 0, KEY_READ);
 
 				if (NT_SUCCESS (status))
 				{
@@ -6328,12 +6344,12 @@ NTSTATUS _r_path_ntpathfromdos (
 	_r_fs_getattributes (path, &attributes);
 
 	status = _r_fs_openfile (
+		&hfile,
 		path,
 		GENERIC_READ,
 		FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 		FILE_OPEN_FOR_BACKUP_INTENT | FILE_OPEN_REPARSE_POINT,
-		attributes & FILE_ATTRIBUTE_DIRECTORY ? TRUE : FALSE,
-		&hfile
+		attributes & FILE_ATTRIBUTE_DIRECTORY ? TRUE : FALSE
 	);
 
 	if (!NT_SUCCESS (status))
@@ -6415,7 +6431,7 @@ NTSTATUS _r_path_search (
 	else
 	{
 		// works as RtlGetSearchPath (win8+)
-		status = _r_str_environmentexpandstring (NULL, &env, &string);
+		status = _r_str_environmentexpandstring (&string, NULL, &env);
 
 		if (!NT_SUCCESS (status))
 		{
@@ -6575,7 +6591,7 @@ NTSTATUS _r_shell_openkey (
 
 	if (_r_initonce_begin (&init_once))
 	{
-		status = _r_str_fromsid (_r_sys_getcurrenttoken ()->token_sid, &name);
+		status = _r_str_fromsid (&name, _r_sys_getcurrenttoken ()->token_sid);
 
 		if (NT_SUCCESS (status))
 		{
@@ -6599,7 +6615,7 @@ NTSTATUS _r_shell_openkey (
 	if (!NT_SUCCESS (status))
 	{
 		if (hwnd)
-			_r_show_errormessage (hwnd, L"Could not get object name!", status, NULL, ET_NATIVE);
+			_r_show_errormessage (hwnd, L"Could not get object name!", NULL, status, ET_NATIVE);
 
 		return status;
 	}
@@ -6609,7 +6625,7 @@ NTSTATUS _r_shell_openkey (
 	if (!NT_SUCCESS (status))
 	{
 		if (hwnd)
-			_r_show_errormessage (hwnd, L"Could not open key!", status, NULL, ET_NATIVE);
+			_r_show_errormessage (hwnd, L"Could not open key!", NULL, status, ET_NATIVE);
 
 		goto CleanupExit;
 	}
@@ -6655,7 +6671,7 @@ NTSTATUS _r_shell_openkey (
 	{
 		if (_r_sys_iselevated ())
 		{
-			status = _r_sys_createprocess (L"regedit.exe", NULL, NULL, FALSE);
+			status = _r_sys_createprocess_ex (L"regedit.exe", NULL, NULL, FALSE);
 		}
 		else
 		{
@@ -6665,13 +6681,13 @@ NTSTATUS _r_shell_openkey (
 		if (hwnd)
 		{
 			if (status != STATUS_SUCCESS && status != STATUS_CANCELLED)
-				_r_show_errormessage (hwnd, L"Could not create process!", status, NULL, ET_NATIVE);
+				_r_show_errormessage (hwnd, L"Could not create process!", NULL, status, ET_NATIVE);
 		}
 	}
 	else
 	{
 		if (hwnd)
-			_r_show_errormessage (hwnd, L"Could not set value!", status, NULL, ET_NATIVE);
+			_r_show_errormessage (hwnd, L"Could not set value!", NULL, status, ET_NATIVE);
 	}
 
 CleanupExit:
@@ -6751,7 +6767,7 @@ HRESULT _r_shell_showfile (
 	PR_STRING string = NULL;
 	HRESULT status;
 
-	if (!_r_fs_exists (path))
+	if (!_r_fs_isexists (path))
 		return STG_E_PATHNOTFOUND;
 
 	if (_r_str_isnullterminated (path))
@@ -7005,7 +7021,7 @@ VOID _r_str_copy (
 VOID _r_str_copystring (
 	_Out_writes_z_ (buffer_length) LPWSTR buffer,
 	_In_ _In_range_ (1, PR_SIZE_MAX_STRING_LENGTH) ULONG_PTR buffer_length,
-	_In_ PR_STRINGREF string
+	_In_ PCR_STRINGREF string
 )
 {
 	ULONG_PTR length;
@@ -7020,9 +7036,9 @@ VOID _r_str_copystring (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_str_environmentexpandstring (
+	_Out_ PR_STRING_PTR out_buffer,
 	_In_opt_ PVOID environment,
-	_In_ PR_STRINGREF name,
-	_Out_ PR_STRING_PTR out_buffer
+	_In_ PCR_STRINGREF name
 )
 {
 	UNICODE_STRING output_string;
@@ -7031,7 +7047,7 @@ NTSTATUS _r_str_environmentexpandstring (
 	ULONG buffer_length;
 	NTSTATUS status;
 
-	_r_obj_initializeunicodestring2 (&input_string, name);
+	_r_obj_initializeunicodestring2 (&input_string, (PR_STRINGREF)name);
 
 	buffer_length = 256 * sizeof (WCHAR);
 	buffer_string = _r_obj_createstring_ex (NULL, buffer_length);
@@ -7287,16 +7303,16 @@ PR_STRING _r_str_formatversion (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_str_fromguid (
-	_In_ LPGUID guid,
-	_In_ BOOLEAN is_uppercase,
-	_Out_ PR_STRING_PTR out_buffer
+	_Out_ PR_STRING_PTR out_buffer,
+	_In_ LPCGUID guid,
+	_In_ BOOLEAN is_uppercase
 )
 {
 	UNICODE_STRING us;
 	PR_STRING string;
 	NTSTATUS status;
 
-	status = RtlStringFromGUID (guid, &us);
+	status = RtlStringFromGUID ((LPGUID)guid, &us);
 
 	if (NT_SUCCESS (status))
 	{
@@ -7394,8 +7410,8 @@ ULONG _r_str_fromsecuritydescriptor (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_str_fromsid (
-	_In_ PSID sid,
-	_Out_ PR_STRING_PTR out_buffer
+	_Out_ PR_STRING_PTR out_buffer,
+	_In_ PSID sid
 )
 {
 	UNICODE_STRING us;
@@ -7442,7 +7458,7 @@ VOID _r_str_generaterandom (
 	buffer[buffer_length - 1] = UNICODE_NULL;
 }
 
-ULONG _r_str_gethash (
+ULONG _r_str_gethash2 (
 	_In_ LPWSTR string,
 	_In_ BOOLEAN is_ignorecase
 )
@@ -7451,10 +7467,10 @@ ULONG _r_str_gethash (
 
 	_r_obj_initializestringref (&sr, string);
 
-	return _r_str_gethash2 (&sr, is_ignorecase);
+	return _r_str_gethash (&sr, is_ignorecase);
 }
 
-ULONG _r_str_gethash2 (
+ULONG _r_str_gethash (
 	_In_ PR_STRINGREF string,
 	_In_ BOOLEAN is_ignorecase
 )
@@ -7506,60 +7522,16 @@ ULONG_PTR _r_str_getbytelength_ex (
 }
 
 ULONG_PTR _r_str_getlength_ex (
-	_In_reads_or_z_ (max_length) LPCWSTR string,
-	_In_ _In_range_ (<= , PR_SIZE_MAX_STRING_LENGTH) ULONG_PTR max_length
+    _In_reads_or_z_ (max_length) LPCWSTR string,
+    _In_ _In_range_ (<= , PR_SIZE_MAX_STRING_LENGTH) ULONG_PTR max_length
 )
 {
-	LPCWSTR p;
-	ULONG_PTR i;
-	ULONG unaligned;
-	ULONG index;
-	ULONG mask;
-	R_INT128 b;
-	R_INT128 z;
-
-	// SSE2
-	if (USER_SHARED_DATA->ProcessorFeatures[PF_XMMI64_INSTRUCTIONS_AVAILABLE])
-	{
-		p = (LPCWSTR)((ULONG_PTR)string & ~0xE); // string should be 2 byte aligned
-		unaligned = PtrToUlong (string) & 0xF;
-
-		z = _r_intrinsics_setzeroint128 ();
-
-		if (unaligned != 0)
-		{
-			b = _r_intrinsics_loadint128 ((PLONG)p);
-			b = _r_intrinsics_compareint128by16 (b, z);
-			mask = _r_intrinsics_movemaskint128by8 (b) >> unaligned;
-
-			if (_BitScanForward (&index, mask))
-				return index / sizeof (WCHAR);
-
-			p += 16 / sizeof (WCHAR);
-		}
-
-		while (TRUE)
-		{
-			b = _r_intrinsics_loadint128u ((PLONG)p);
-			b = _r_intrinsics_compareint128by16 (b, z);
-			mask = _r_intrinsics_movemaskint128by8 (b);
-
-			if (_BitScanForward (&index, mask))
-				return (ULONG_PTR)(p - string) + index / sizeof (WCHAR);
-
-			p += 16 / sizeof (WCHAR);
-		}
-	}
-	else
-	{
-		for (i = 0; i < max_length; i++)
-		{
-			if (string[i] == UNICODE_NULL)
-				break;
-		}
-
-		return i;
-	}
+    // The public SDK's SSE path reads outside the string and ignores max_length.
+    // This bounded scan is used in all compatibility builds, not only ASan runs.
+    ULONG_PTR length = 0;
+    while (length < max_length && string[length] != UNICODE_NULL)
+        length++;
+    return length;
 }
 
 BOOLEAN _r_str_isequal (
@@ -7910,7 +7882,7 @@ VOID _r_str_replacechar (
 }
 
 BOOLEAN _r_str_splitatchar (
-	_In_ PR_STRINGREF string,
+	_In_ PCR_STRINGREF string,
 	_In_ WCHAR separator,
 	_Out_ PR_STRINGREF first_part,
 	_Out_ PR_STRINGREF second_part
@@ -7919,18 +7891,18 @@ BOOLEAN _r_str_splitatchar (
 	R_STRINGREF input;
 	ULONG_PTR index;
 
-	index = _r_str_findchar (string, separator, FALSE);
+	index = _r_str_findchar ((PR_STRINGREF)string, separator, FALSE);
 
 	if (index == SIZE_MAX)
 	{
-		_r_obj_initializestringref2 (first_part, string);
+		_r_obj_initializestringref2 (first_part, (PR_STRINGREF)string);
 		_r_obj_initializestringrefempty (second_part);
 
 		return FALSE;
 	}
 
 	// get a copy of the input because first_part/second_part may alias string
-	_r_obj_initializestringref2 (&input, string);
+	_r_obj_initializestringref2 (&input, (PR_STRINGREF)string);
 
 	_r_obj_initializestringref_ex (first_part, input.buffer, index * sizeof (WCHAR));
 
@@ -8060,13 +8032,13 @@ LONG64 _r_str_tolong64 (
 
 _Success_ (return != 0)
 ULONG _r_str_toulong (
-	_In_ PR_STRINGREF string
+	_In_ PCR_STRINGREF string
 )
 {
 	LONG64 value;
 	ULONG number;
 
-	if (_r_str_tointeger64 (string, 0, NULL, &value))
+	if (_r_str_tointeger64 ((PR_STRINGREF)string, 0, NULL, &value))
 	{
 		if (SUCCEEDED (LongLongToULong (value, &number)))
 			return number;
@@ -8640,7 +8612,7 @@ PR_HASHTABLE _r_str_unserialize (
 			// trim key string whitespaces
 			_r_str_trimstring (&key_part, &whitespace, 0);
 
-			hash_code = _r_str_gethash2 (&key_part, TRUE);
+			hash_code = _r_str_gethash (&key_part, TRUE);
 
 			if (hash_code)
 			{
@@ -8698,22 +8670,22 @@ ULONG64 _r_str_versiontoulong64 (
 // return -1 if v1 < v2
 
 LONG _r_str_versioncompare (
-	_In_ PR_STRINGREF v1,
-	_In_ PR_STRINGREF v2
+	_In_ PCR_STRINGREF v1,
+	_In_ PCR_STRINGREF v2
 )
 {
 	ULONG64 value_v1;
 	ULONG64 value_v2;
 
-	if (_r_str_isnumeric (v1) && _r_str_isnumeric (v2))
+	if (_r_str_isnumeric ((PR_STRINGREF)v1) && _r_str_isnumeric ((PR_STRINGREF)v2))
 	{
-		value_v1 = _r_str_toulong64 (v1);
-		value_v2 = _r_str_toulong64 (v2);
+		value_v1 = _r_str_toulong64 ((PR_STRINGREF)v1);
+		value_v2 = _r_str_toulong64 ((PR_STRINGREF)v2);
 	}
 	else
 	{
-		value_v1 = _r_str_versiontoulong64 (v1);
-		value_v2 = _r_str_versiontoulong64 (v2);
+		value_v1 = _r_str_versiontoulong64 ((PR_STRINGREF)v1);
+		value_v2 = _r_str_versiontoulong64 ((PR_STRINGREF)v2);
 	}
 
 	if (value_v1 > value_v2)
@@ -8809,7 +8781,7 @@ BOOLEAN _r_sys_iswine ()
 	PVOID hntdll;
 	NTSTATUS status;
 
-	status = _r_sys_loadlibrary2 (L"ntdll.dll", 0, &hntdll);
+	status = _r_sys_loadlibrary2 (&hntdll, L"ntdll.dll", 0);
 
 	if (!NT_SUCCESS (status))
 		return FALSE;
@@ -8903,7 +8875,7 @@ NTSTATUS _r_sys_getbinarytype (
 	HANDLE hfile;
 	NTSTATUS status;
 
-	status = _r_fs_openfile (path, FILE_READ_DATA | FILE_EXECUTE, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, FALSE, &hfile);
+	status = _r_fs_openfile (&hfile, path, FILE_READ_DATA | FILE_EXECUTE, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, FALSE);
 
 	if (!NT_SUCCESS (status))
 		return status;
@@ -8992,7 +8964,7 @@ NTSTATUS _r_sys_getcomputername (
 	HANDLE hkey;
 	NTSTATUS status;
 
-	status = _r_reg_openkey (HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control\\ComputerName\\ActiveComputerName", 0, KEY_READ, &hkey);
+	status = _r_reg_openkey (&hkey, HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control\\ComputerName\\ActiveComputerName", 0, KEY_READ);
 
 	if (NT_SUCCESS (status))
 	{
@@ -9045,7 +9017,7 @@ PR_TOKEN_ATTRIBUTES _r_sys_getcurrenttoken ()
 
 		attributes.elevation_type = NT_SUCCESS (status) ? elevation_type : TokenElevationTypeDefault;
 
-		status = _r_sys_querytokeninformation (token_handle, TokenUser, &token_user);
+		status = _r_sys_querytokeninformation (&token_user, token_handle, TokenUser);
 
 		if (NT_SUCCESS (status))
 		{
@@ -9514,7 +9486,7 @@ LONG _r_sys_getpackagepath (
 
 	if (_r_initonce_begin (&init_once))
 	{
-		status = _r_sys_loadlibrary2 (L"kernel32.dll", 0, &hkernel32);
+		status = _r_sys_loadlibrary2 (&hkernel32, L"kernel32.dll", 0);
 
 		if (NT_SUCCESS (status))
 		{
@@ -9559,8 +9531,8 @@ LONG _r_sys_getpackagepath (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_getservicesid (
-	_In_ LPWSTR name,
-	_Out_ PR_BYTE_PTR out_buffer
+	_Out_ PR_BYTE_PTR out_buffer,
+	_In_ LPCWSTR name
 )
 {
 	UNICODE_STRING service_name;
@@ -9568,7 +9540,7 @@ NTSTATUS _r_sys_getservicesid (
 	PR_BYTE sid;
 	NTSTATUS status;
 
-	_r_obj_initializeunicodestring (&service_name, name);
+	_r_obj_initializeunicodestring (&service_name, (LPWSTR)name);
 
 	status = RtlCreateServiceSid (&service_name, NULL, &sid_length);
 
@@ -9680,9 +9652,9 @@ ULONG64 _r_sys_gettickcount64 ()
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_getusername (
-	_In_ PSID sid,
-	_In_ BOOLEAN is_withdomain,
-	_Out_ PR_STRING_PTR out_buffer
+	_Out_ PR_STRING_PTR out_buffer,
+	_In_ PCSID sid,
+	_In_ BOOLEAN is_withdomain
 )
 {
 	PLSA_REFERENCED_DOMAIN_LIST domains = NULL;
@@ -9759,6 +9731,25 @@ CleanupExit:
 
 	return status;
 }
+PR_STRINGREF _r_sys_getimagepath ()
+{
+	static R_INITONCE init_once = PR_INITONCE_INIT;
+	static R_STRINGREF image_path = {0};
+
+	PUNICODE_STRING us;
+
+	if (_r_initonce_begin (&init_once))
+	{
+		us = &NtCurrentPeb ()->ProcessParameters->ImagePathName;
+
+		_r_obj_initializestringref_ex (&image_path, us->Buffer, us->Length);
+
+		_r_initonce_end (&init_once);
+	}
+
+	return &image_path;
+}
+
 
 ULONG _r_sys_getwindowsversion ()
 {
@@ -9895,7 +9886,7 @@ BOOLEAN _r_sys_isprocessimmersive (
 
 	if (_r_initonce_begin (&init_once))
 	{
-		status = _r_sys_loadlibrary2 (L"user32.dll", 0, &huser32);
+		status = _r_sys_loadlibrary2 (&huser32, L"user32.dll", 0);
 
 		if (NT_SUCCESS (status))
 		{
@@ -9915,7 +9906,7 @@ BOOLEAN _r_sys_isprocessimmersive (
 }
 
 _Success_ (return == STATUS_SUCCESS)
-NTSTATUS _r_sys_createprocess (
+NTSTATUS _r_sys_createprocess_ex (
 	_In_opt_ LPWSTR file_name,
 	_In_opt_ LPWSTR command_line,
 	_In_opt_ LPWSTR directory,
@@ -9938,7 +9929,7 @@ NTSTATUS _r_sys_createprocess (
 		file_name_string = _r_obj_createstring (file_name);
 
 		// The user typed a name without a path so attempt to locate the executable. (dmex)
-		if (!_r_fs_exists (&file_name_string->sr))
+		if (!_r_fs_isexists (&file_name_string->sr))
 		{
 			status = _r_path_search (NULL, &file_name_string->sr, L".exe", &new_path);
 
@@ -10021,12 +10012,52 @@ NTSTATUS _r_sys_createprocess (
 
 	return status;
 }
+NTSTATUS _r_sys_createprocess (
+	_In_opt_ PCR_STRINGREF file_name,
+	_In_opt_ PCR_STRINGREF command_line,
+	_In_opt_ PCR_STRINGREF directory,
+	_In_ BOOLEAN is_wait
+)
+{
+	PR_STRING file_string = NULL;
+	PR_STRING command_string = NULL;
+	PR_STRING directory_string = NULL;
+	NTSTATUS status;
+
+	if (file_name)
+		file_string = _r_obj_createstring2 ((PR_STRINGREF)file_name);
+
+	if (command_line)
+		command_string = _r_obj_createstring2 ((PR_STRINGREF)command_line);
+
+	if (directory)
+		directory_string = _r_obj_createstring2 ((PR_STRINGREF)directory);
+
+	status = _r_sys_createprocess_ex (
+		_r_obj_getstring (file_string),
+		_r_obj_getstring (command_string),
+		_r_obj_getstring (directory_string),
+		is_wait
+	);
+
+	if (file_string)
+		_r_obj_dereference (file_string);
+
+	if (command_string)
+		_r_obj_dereference (command_string);
+
+	if (directory_string)
+		_r_obj_dereference (directory_string);
+
+	return status;
+}
+
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_compressbuffer (
+	_Out_ PR_BYTE_PTR out_buffer,
 	_In_ USHORT format,
-	_In_ PR_BYTEREF buffer,
-	_Out_ PR_BYTE_PTR out_buffer
+	_In_ PR_BYTEREF buffer
 )
 {
 	PR_BYTE tmp_buffer;
@@ -10074,68 +10105,54 @@ NTSTATUS _r_sys_compressbuffer (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_decompressbuffer (
+	_Out_ PR_BYTE_PTR out_buffer,
 	_In_ USHORT format,
-	_In_ PR_BYTEREF buffer,
-	_Out_ PR_BYTE_PTR out_buffer
+	_In_ PR_BYTEREF buffer
 )
 {
 	PR_BYTE tmp_buffer;
 	ULONG allocation_length;
 	ULONG return_length;
-	ULONG attempts = 6;
 	NTSTATUS status;
 
-	allocation_length = (ULONG)(buffer->length) * 2;
+	*out_buffer = NULL;
 
-	if (allocation_length > PR_SIZE_BUFFER_OVERFLOW)
+	if (!buffer->buffer || !buffer->length)
+		return STATUS_NO_DATA_DETECTED;
+
+	if (buffer->length > PR_SIZE_BUFFER_OVERFLOW)
+		return STATUS_BUFFER_OVERFLOW;
+
+	allocation_length = max ((ULONG)buffer->length, 4096);
+
+	while (TRUE)
 	{
-		*out_buffer = NULL;
+		tmp_buffer = _r_obj_createbyte_ex (NULL, allocation_length);
 
-		return STATUS_INSUFFICIENT_RESOURCES;
-	}
+		status = RtlDecompressBuffer (format, tmp_buffer->buffer, allocation_length, buffer->buffer, (ULONG)buffer->length, &return_length);
 
-	tmp_buffer = _r_obj_createbyte_ex (NULL, allocation_length);
-
-	status = RtlDecompressBuffer (format, tmp_buffer->buffer, allocation_length, buffer->buffer, (ULONG)buffer->length, &return_length);
-
-	if (status == STATUS_BAD_COMPRESSION_BUFFER)
-	{
-		do
+		// a completely filled buffer is inconclusive: lznt1 reports success at chunk boundaries
+		if (NT_SUCCESS (status) && return_length < allocation_length)
 		{
-			allocation_length *= 2;
+			tmp_buffer->length = return_length;
 
-			if (allocation_length > PR_SIZE_BUFFER_OVERFLOW)
-			{
-				status = STATUS_INSUFFICIENT_RESOURCES;
+			*out_buffer = tmp_buffer;
 
-				break;
-			}
-
-			_r_obj_movereference (&tmp_buffer, _r_obj_createbyte_ex (NULL, allocation_length));
-
-			status = RtlDecompressBuffer (format, tmp_buffer->buffer, allocation_length, buffer->buffer, (ULONG)buffer->length, &return_length);
-
-			if (status != STATUS_BAD_COMPRESSION_BUFFER)
-				break;
+			return status;
 		}
-		while (--attempts);
-	}
-
-	if (NT_SUCCESS (status))
-	{
-		tmp_buffer->length = return_length;
-
-		*out_buffer = tmp_buffer;
-	}
-	else
-	{
-		*out_buffer = NULL;
 
 		_r_obj_dereference (tmp_buffer);
-	}
 
-	return status;
+		if (!NT_SUCCESS (status) && status != STATUS_BAD_COMPRESSION_BUFFER && status != STATUS_BUFFER_TOO_SMALL)
+			return status;
+
+		if (allocation_length == PR_SIZE_BUFFER_OVERFLOW)
+			return STATUS_BUFFER_OVERFLOW;
+
+		allocation_length = (allocation_length > PR_SIZE_BUFFER_OVERFLOW / 2) ? PR_SIZE_BUFFER_OVERFLOW : allocation_length * 2;
+	}
 }
+
 
 NTSTATUS _r_sys_doserrortontstatus (
 	_In_ ULONG error_code
@@ -10644,9 +10661,9 @@ NTSTATUS _r_sys_getprocessimagepath (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_getprocessimagepathbyid (
-	_In_ HANDLE hprocess_id,
-	_In_ BOOLEAN is_ntpathtodos,
-	_Out_ PR_STRING_PTR out_buffer
+	_Out_ PR_STRING_PTR out_buffer,
+	_In_ ULONG process_id,
+	_In_ BOOLEAN is_ntpathtodos
 )
 {
 	SYSTEM_PROCESS_ID_INFORMATION data = {0};
@@ -10654,7 +10671,7 @@ NTSTATUS _r_sys_getprocessimagepathbyid (
 	NTSTATUS status;
 
 	// On input, specify the PID and a buffer to hold the string.
-	data.ProcessId = hprocess_id;
+	data.ProcessId = ULongToHandle (process_id);
 
 	data.ImageName.MaximumLength = 0x100;
 	data.ImageName.Buffer = _r_mem_allocate (data.ImageName.MaximumLength);
@@ -10703,10 +10720,10 @@ NTSTATUS _r_sys_getprocessimagepathbyid (
 
 _Success_ (SUCCEEDED (return))
 HRESULT _r_sys_loadicon (
+	_Out_ HICON_PTR out_buffer,
 	_In_opt_ PVOID hinst,
 	_In_ LPCWSTR icon_name,
-	_In_ LONG icon_size,
-	_Out_ HICON_PTR out_buffer
+	_In_ LONG icon_size
 )
 {
 	HICON hicon;
@@ -10758,7 +10775,7 @@ HICON _r_sys_loadsharedicon (
 	}
 	else
 	{
-		name_hash = _r_str_gethash (icon_name, TRUE);
+		name_hash = _r_str_gethash2 (icon_name, TRUE);
 	}
 
 	hash_code = (name_hash ^ (PtrToUlong (hinst) >> 5) ^ (icon_size << 3) ^ icon_size);
@@ -10775,7 +10792,7 @@ HICON _r_sys_loadsharedicon (
 	else
 	{
 		// add new shared icon entry
-		status = _r_sys_loadicon (hinst, icon_name, icon_size, &hicon);
+		status = _r_sys_loadicon (&hicon, hinst, icon_name, icon_size);
 
 		if (SUCCEEDED (status))
 		{
@@ -10792,8 +10809,8 @@ HICON _r_sys_loadsharedicon (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_loadlibraryasresource (
-	_In_ PR_STRINGREF lib_name,
-	_Out_ PVOID_PTR out_buffer
+	_Out_ PVOID_PTR out_buffer,
+	_In_ PCR_STRINGREF lib_name
 )
 {
 	LARGE_INTEGER offset = {0};
@@ -10806,19 +10823,19 @@ NTSTATUS _r_sys_loadlibraryasresource (
 
 	*out_buffer = NULL;
 
-	if (_r_fs_exists (lib_name))
+	if (_r_fs_isexists (lib_name))
 	{
-		path = _r_obj_createstring2 (lib_name);
+		path = _r_obj_createstring2 ((PR_STRINGREF)lib_name);
 	}
 	else
 	{
-		status = _r_path_search (NULL, lib_name, NULL, &path);
+		status = _r_path_search (NULL, (PR_STRINGREF)lib_name, NULL, &path);
 
 		if (!NT_SUCCESS (status))
 			return status;
 	}
 
-	status = _r_fs_openfile (&path->sr, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, FALSE, &hfile);
+	status = _r_fs_openfile (&hfile, &path->sr, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, FALSE);
 
 	if (!NT_SUCCESS (status))
 		return status;
@@ -10891,7 +10908,7 @@ NTSTATUS _r_sys_loadlibrary (
 
 	if (flags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))
 	{
-		status = _r_sys_loadlibraryasresource (lib_name, &hmodule);
+		status = _r_sys_loadlibraryasresource (&hmodule, lib_name);
 	}
 	else
 	{
@@ -10957,7 +10974,7 @@ NTSTATUS _r_sys_loadlibrarytype (
 		}
 	}
 
-	status = _r_sys_loadlibraryasresource (&name, &hmodule);
+	status = _r_sys_loadlibraryasresource (&hmodule, &name);
 
 	if (NT_SUCCESS (status))
 	{
@@ -10973,9 +10990,9 @@ NTSTATUS _r_sys_loadlibrarytype (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_openprocess (
-	_In_opt_ HANDLE process_id,
-	_In_ ACCESS_MASK desired_access,
-	_Out_ PHANDLE out_buffer
+	_Out_ PHANDLE out_buffer,
+	_In_opt_ ULONG process_id,
+	_In_ ACCESS_MASK desired_access
 )
 {
 	OBJECT_ATTRIBUTES oa = {0};
@@ -10985,7 +11002,7 @@ NTSTATUS _r_sys_openprocess (
 
 	InitializeObjectAttributes (&oa, NULL, 0, NULL, NULL);
 
-	client_id.UniqueProcess = process_id;
+	client_id.UniqueProcess = ULongToHandle (process_id);
 
 	status = NtOpenProcess (&hprocess, desired_access, &oa, &client_id);
 
@@ -11033,9 +11050,9 @@ NTSTATUS _r_sys_openthread (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_queryprocessstring (
+	_Out_ PR_STRING_PTR out_buffer,
 	_In_ HANDLE process_handle,
-	_In_ PROCESSINFOCLASS info_class,
-	_Out_ PR_STRING_PTR out_buffer
+	_In_ PROCESSINFOCLASS info_class
 )
 {
 	PVOID buffer;
@@ -11183,7 +11200,7 @@ _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_createthread (
 	_Out_opt_ PHANDLE thread_handle,
 	_In_ HANDLE hprocess,
-	_In_ PUSER_THREAD_START_ROUTINE base_address,
+	_In_ PR_THREAD_START_ROUTINE base_address,
 	_In_opt_ PVOID arglist,
 	_In_opt_ PR_ENVIRONMENT environment,
 	_In_opt_ LPCWSTR thread_name
@@ -11241,7 +11258,7 @@ NTSTATUS _r_sys_createthread (
 
 _Ret_maybenull_
 PR_STRING _r_sys_querytaginformation (
-	_In_ HANDLE hprocess,
+	_In_ ULONG process_id,
 	_In_ LPCVOID tag
 )
 {
@@ -11255,7 +11272,7 @@ PR_STRING _r_sys_querytaginformation (
 
 	if (_r_initonce_begin (&init_once))
 	{
-		status = _r_sys_loadlibrary2 (L"sechost.dll", 0, &hsechost); // win81+
+		status = _r_sys_loadlibrary2 (&hsechost, L"sechost.dll", 0); // win81+
 
 		if (NT_SUCCESS (status))
 		{
@@ -11270,7 +11287,7 @@ PR_STRING _r_sys_querytaginformation (
 	if (!_I_QueryTagInformation)
 		return NULL;
 
-	tag_query.InParams.dwPid = HandleToULong (hprocess);
+	tag_query.InParams.dwPid = process_id;
 	tag_query.InParams.dwTag = PtrToUlong (tag);
 
 	_I_QueryTagInformation (NULL, TagInfoLevelNameFromTag, &tag_query);
@@ -11289,9 +11306,9 @@ PR_STRING _r_sys_querytaginformation (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_querytokeninformation (
+	_Out_ PVOID_PTR token_info,
 	_In_ HANDLE token_handle,
-	_In_ TOKEN_INFORMATION_CLASS token_class,
-	_Out_ PVOID_PTR token_info
+	_In_ TOKEN_INFORMATION_CLASS token_class
 )
 {
 	PVOID buffer;
@@ -11427,6 +11444,7 @@ NTSTATUS _r_sys_querythreadenvironment (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_sys_setprocessprivilege (
+	_In_opt_ HWND hwnd,
 	_In_ HANDLE process_handle,
 	_In_reads_ (count) PULONG privileges,
 	_In_ ULONG count,
@@ -11438,6 +11456,8 @@ NTSTATUS _r_sys_setprocessprivilege (
 	PVOID privileges_buffer;
 	HANDLE token_handle;
 	NTSTATUS status;
+
+	UNREFERENCED_PARAMETER (hwnd);
 
 	status = NtOpenProcessToken (process_handle, TOKEN_ADJUST_PRIVILEGES, &token_handle);
 
@@ -11627,7 +11647,7 @@ NTSTATUS _r_sys_sleep (
 
 	if (_r_initonce_begin (&init_once))
 	{
-		status = _r_sys_loadlibrary2 (L"ntdll.dll", 0, &ntdll);
+		status = _r_sys_loadlibrary2 (&ntdll, L"ntdll.dll", 0);
 
 		if (NT_SUCCESS (status))
 		{
@@ -11737,8 +11757,8 @@ LONG64 _r_unixtime_from_systemtime (
 }
 
 VOID _r_unixtime_to_filetime (
-	_In_ LONG64 unixtime,
-	_Out_ PFILETIME file_time
+	_Out_ PFILETIME file_time,
+	_In_ LONG64 unixtime
 )
 {
 	LARGE_INTEGER time_value = {0};
@@ -11758,7 +11778,7 @@ VOID _r_unixtime_to_systemtime (
 	FILETIME file_time;
 	PLARGE_INTEGER li;
 
-	_r_unixtime_to_filetime (unixtime, &file_time);
+	_r_unixtime_to_filetime (&file_time, unixtime);
 
 	li = (PLARGE_INTEGER)&file_time;
 
@@ -11796,7 +11816,7 @@ BOOLEAN _r_dc_adjustwindowrect (
 	// initialize library calls
 	if (_r_initonce_begin (&init_once))
 	{
-		status = _r_sys_loadlibrary2 (L"user32.dll", 0, &huser32);
+		status = _r_sys_loadlibrary2 (&huser32, L"user32.dll", 0);
 
 		if (NT_SUCCESS (status))
 		{
@@ -12238,7 +12258,7 @@ LONG _r_dc_getdpivalue (
 	// initialize library calls
 	if (_r_initonce_begin (&init_once))
 	{
-		status = _r_sys_loadlibrary2 (L"shcore.dll", 0, &hshcore);
+		status = _r_sys_loadlibrary2 (&hshcore, L"shcore.dll", 0);
 
 		if (NT_SUCCESS (status))
 		{
@@ -12248,7 +12268,7 @@ LONG _r_dc_getdpivalue (
 			_r_sys_freelibrary (hshcore);
 		}
 
-		status = _r_sys_loadlibrary2 (L"user32.dll", 0, &huser32);
+		status = _r_sys_loadlibrary2 (&huser32, L"user32.dll", 0);
 
 		if (NT_SUCCESS (status))
 		{
@@ -12380,7 +12400,7 @@ LONG _r_dc_getsystemmetrics (
 	// initialize library calls
 	if (_r_initonce_begin (&init_once))
 	{
-		status = _r_sys_loadlibrary2 (L"user32.dll", 0, &huser32);
+		status = _r_sys_loadlibrary2 (&huser32, L"user32.dll", 0);
 
 		if (NT_SUCCESS (status))
 		{
@@ -12417,7 +12437,7 @@ BOOLEAN _r_dc_getsystemparametersinfo (
 	// initialize library calls
 	if (_r_initonce_begin (&init_once))
 	{
-		status = _r_sys_loadlibrary2 (L"user32.dll", 0, &huser32);
+		status = _r_sys_loadlibrary2 (&huser32, L"user32.dll", 0);
 
 		if (NT_SUCCESS (status))
 		{
@@ -12473,7 +12493,7 @@ HBITMAP _r_dc_getuacshield (
 		icon_size_y = _r_dc_getsystemmetrics (SM_CYSMICON, dpi_value);
 	}
 
-	status = _r_sys_loadicon (NULL, IDI_SHIELD, icon_size_x, &hicon);
+	status = _r_sys_loadicon (&hicon, NULL, IDI_SHIELD, icon_size_x);
 
 	if (SUCCEEDED (status))
 	{
@@ -12513,7 +12533,7 @@ HTHEME _r_dc_openthemedata (
 	// initialize library calls
 	if (_r_initonce_begin (&init_once))
 	{
-		status = _r_sys_loadlibrary2 (L"uxtheme.dll", 0, &huxtheme);
+		status = _r_sys_loadlibrary2 (&huxtheme, L"uxtheme.dll", 0);
 
 		if (NT_SUCCESS (status))
 		{
@@ -12651,7 +12671,7 @@ HRESULT _r_filedialog_setfilter (
 
 VOID _r_filedialog_setpath (
 	_Inout_ PR_FILE_DIALOG file_dialog,
-	_In_ LPWSTR path
+	_In_ PCR_STRINGREF path
 )
 {
 	IShellItem* isi = NULL;
@@ -12660,10 +12680,13 @@ VOID _r_filedialog_setpath (
 	LPITEMIDLIST item;
 	SFGAOF attributes;
 	PR_STRING directory;
+	PR_STRING path_string;
 	R_STRINGREF sr;
 	HRESULT status;
 
-	_r_obj_initializestringref (&sr, path);
+	path_string = _r_obj_createstring2 ((PR_STRINGREF)path); // the dialog needs a terminated string
+
+	_r_obj_initializestringref2 (&sr, &path_string->sr);
 
 	if (_r_path_getpathinfo (&sr, &directory_part, &basename_part))
 	{
@@ -12690,8 +12713,10 @@ VOID _r_filedialog_setpath (
 	}
 	else
 	{
-		IFileDialog_SetFileName (file_dialog->ifd, path);
+		IFileDialog_SetFileName (file_dialog->ifd, path_string->buffer);
 	}
+
+	_r_obj_dereference (path_string);
 }
 
 //
@@ -12709,7 +12734,7 @@ VOID _r_layout_initializemanager (
 
 	RtlZeroMemory (layout_manager, sizeof (R_LAYOUT_MANAGER));
 
-	if (!_r_wnd_getposition (hwnd, &rect))
+	if (!_r_wnd_getwindowrect (hwnd, &rect))
 		return;
 
 	if (!_r_wnd_getclientsize (hwnd, &client_rect))
@@ -12790,7 +12815,7 @@ PR_LAYOUT_ITEM _r_layout_additem (
 
 	layout_item->parent_item->number_of_children += 1;
 
-	_r_obj_addlistitem (layout_manager->list, layout_item);
+	_r_obj_addlistitem (layout_manager->list, layout_item, NULL);
 
 	return layout_item;
 }
@@ -13194,8 +13219,8 @@ VOID _r_wnd_adjustrectangletobounds (
 }
 
 VOID _r_wnd_adjustrectangletoworkingarea (
-	_Inout_ PR_RECTANGLE rectangle,
-	_In_opt_ HWND hwnd
+	_In_opt_ HWND hwnd,
+	_Inout_ PR_RECTANGLE rectangle
 )
 {
 	MONITORINFO monitor_info = {0};
@@ -13278,11 +13303,11 @@ BOOLEAN _r_wnd_center (
 		if (IsIconic (hparent))
 			return FALSE;
 
-		if (!_r_wnd_getposition (hwnd, &rectangle) || !_r_wnd_getposition (hparent, &parent_rect))
+		if (!_r_wnd_getwindowrect (hwnd, &rectangle) || !_r_wnd_getwindowrect (hparent, &parent_rect))
 			return FALSE;
 
 		_r_wnd_centerwindowrect (&rectangle, &parent_rect);
-		_r_wnd_adjustrectangletoworkingarea (&rectangle, hwnd);
+		_r_wnd_adjustrectangletoworkingarea (hwnd, &rectangle);
 
 		_r_wnd_setposition (hwnd, &rectangle.position, &rectangle.size);
 
@@ -13296,7 +13321,7 @@ BOOLEAN _r_wnd_center (
 	if (!GetMonitorInfoW (hmonitor, &monitor_info))
 		return FALSE;
 
-	if (!_r_wnd_getposition (hwnd, &rectangle))
+	if (!_r_wnd_getwindowrect (hwnd, &rectangle))
 		return FALSE;
 
 	_r_wnd_recttorectangle (&parent_rect, &monitor_info.rcWork);
@@ -13341,7 +13366,7 @@ INT_PTR _r_wnd_createmodalwindow (
 	INT_PTR result;
 	NTSTATUS status;
 
-	status = _r_res_loadresource (hinst, RT_DIALOG, name, 0, &buffer);
+	status = _r_res_loadresource (&buffer, hinst, RT_DIALOG, name, 0);
 
 	if (!NT_SUCCESS (status))
 		return 0;
@@ -13364,7 +13389,7 @@ HWND _r_wnd_createwindow (
 	HWND hwnd;
 	NTSTATUS status;
 
-	status = _r_res_loadresource (hinst, RT_DIALOG, name, 0, &buffer);
+	status = _r_res_loadresource (&buffer, hinst, RT_DIALOG, name, 0);
 
 	if (!NT_SUCCESS (status))
 		return NULL;
@@ -13415,7 +13440,7 @@ BOOLEAN _r_wnd_getclientsize (
 }
 
 _Success_ (return)
-BOOLEAN _r_wnd_getposition (
+BOOLEAN _r_wnd_getwindowrect (
 	_In_ HWND hwnd,
 	_Out_ PR_RECTANGLE rectangle
 )
@@ -13439,7 +13464,7 @@ BOOLEAN _r_wnd_isdarkmodeenabled ()
 
 	// "ShouldAppsUseDarkMode" is incorrect started from 1903+, use this instead!
 	// https://github.com/ysc3839/win32-darkmode/issues/3
-	status = _r_reg_openkey (HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 0, KEY_READ, &hkey);
+	status = _r_reg_openkey (&hkey, HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 0, KEY_READ);
 
 	if (NT_SUCCESS (status))
 	{
@@ -13468,7 +13493,7 @@ BOOLEAN _r_wnd_isfocusassist ()
 
 	if (_r_initonce_begin (&init_once))
 	{
-		status = _r_sys_loadlibrary2 (L"ntdll.dll", 0, &hntdll);
+		status = _r_sys_loadlibrary2 (&hntdll, L"ntdll.dll", 0);
 
 		if (NT_SUCCESS (status))
 		{
@@ -14025,23 +14050,26 @@ PVOID _r_wnd_getcontext (
 	return object_pointer->object_body;
 }
 
-VOID _r_wnd_removecontext (
+BOOLEAN _r_wnd_removecontext (
 	_In_ HWND hwnd,
 	_In_ ULONG property_id
 )
 {
 	PR_HASHTABLE hashtable;
 	ULONG hash_code;
+	BOOLEAN is_removed;
 
 	hashtable = _r_wnd_getcontext_table ();
 	hash_code = _r_wnd_getcontext_hash (hwnd, property_id);
 
 	_r_queuedlock_acquireexclusive (&_r_context_lock);
-	_r_obj_removehashtableitem (hashtable, hash_code);
+	is_removed = _r_obj_removehashtableitem (hashtable, hash_code);
 	_r_queuedlock_releaseexclusive (&_r_context_lock);
+
+	return is_removed;
 }
 
-VOID _r_wnd_setcontext (
+BOOLEAN _r_wnd_setcontext (
 	_In_ HWND hwnd,
 	_In_ ULONG property_id,
 	_In_ PVOID context
@@ -14050,6 +14078,7 @@ VOID _r_wnd_setcontext (
 	R_OBJECT_POINTER object_pointer = {0};
 	PR_HASHTABLE hashtable;
 	ULONG hash_code;
+	PVOID entry;
 
 	hashtable = _r_wnd_getcontext_table ();
 	hash_code = _r_wnd_getcontext_hash (hwnd, property_id);
@@ -14057,8 +14086,10 @@ VOID _r_wnd_setcontext (
 	object_pointer.object_body = context;
 
 	_r_queuedlock_acquireexclusive (&_r_context_lock);
-	_r_obj_addhashtableitem (hashtable, hash_code, &object_pointer);
+	entry = _r_obj_addhashtableitem (hashtable, hash_code, &object_pointer);
 	_r_queuedlock_releaseexclusive (&_r_context_lock);
+
+	return (entry != NULL);
 }
 
 //
@@ -14606,7 +14637,7 @@ HANDLE _r_reg_getroothandle (
 	if (_r_initonce_begin (&init_once))
 	{
 		// HKEY_CLASSES_ROOT
-		status = _r_reg_openkey (NULL, L"\\Registry\\Machine\\Software\\CLASSES", 0, MAXIMUM_ALLOWED, &hkeyhkcr);
+		status = _r_reg_openkey (&hkeyhkcr, NULL, L"\\Registry\\Machine\\Software\\CLASSES", 0, MAXIMUM_ALLOWED);
 
 		if (!NT_SUCCESS (status))
 			RtlRaiseStatus (status);
@@ -14618,25 +14649,25 @@ HANDLE _r_reg_getroothandle (
 			RtlRaiseStatus (status);
 
 		// HKEY_LOCAL_MACHINE
-		status = _r_reg_openkey (NULL, L"\\Registry\\Machine", 0, MAXIMUM_ALLOWED, &hkeyhklm);
+		status = _r_reg_openkey (&hkeyhklm, NULL, L"\\Registry\\Machine", 0, MAXIMUM_ALLOWED);
 
 		if (!NT_SUCCESS (status))
 			RtlRaiseStatus (status);
 
 		// HKEY_USERS
-		status = _r_reg_openkey (NULL, L"\\Registry\\User", 0, MAXIMUM_ALLOWED, &hkeyhku);
+		status = _r_reg_openkey (&hkeyhku, NULL, L"\\Registry\\User", 0, MAXIMUM_ALLOWED);
 
 		if (!NT_SUCCESS (status))
 			RtlRaiseStatus (status);
 
 		// HKEY_CURRENT_CONFIG
-		status = _r_reg_openkey (NULL, L"\\Registry\\Machine\\System\\CurrentControlSet\\Hardware Profiles\\Current", 0, MAXIMUM_ALLOWED, &hkeyhcc);
+		status = _r_reg_openkey (&hkeyhcc, NULL, L"\\Registry\\Machine\\System\\CurrentControlSet\\Hardware Profiles\\Current", 0, MAXIMUM_ALLOWED);
 
 		if (!NT_SUCCESS (status))
 			RtlRaiseStatus (status);
 
 		// HKEY_DYN_DATA
-		//status = _r_reg_openkey (NULL, L"\\Registry\\DynData", 0, MAXIMUM_ALLOWED, &hkeydd);
+		//status = _r_reg_openkey (&hkeydd, NULL, L"\\Registry\\DynData", 0, MAXIMUM_ALLOWED);
 		//
 		//if (!NT_SUCCESS (status))
 		//	RtlRaiseStatus (status); // have STATUS_OBJECT_NAME_NOT_FOUND
@@ -14721,11 +14752,11 @@ NTSTATUS _r_reg_createkey (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_reg_openkey (
+	_Out_ PHANDLE out_buffer,
 	_In_opt_ HANDLE hroot,
-	_In_opt_ LPWSTR path,
+	_In_opt_ LPCWSTR path,
 	_In_ ULONG flags,
-	_In_ ACCESS_MASK desired_access,
-	_Out_ PHANDLE out_buffer
+	_In_ ACCESS_MASK desired_access
 )
 {
 	OBJECT_ATTRIBUTES oa = {0};
@@ -14737,7 +14768,7 @@ NTSTATUS _r_reg_openkey (
 	if (hroot)
 		hroot_handle = _r_reg_getroothandle (hroot);
 
-	_r_obj_initializeunicodestring (&us, path);
+	_r_obj_initializeunicodestring (&us, (LPWSTR)path);
 
 	InitializeObjectAttributes (&oa, &us, OBJ_CASE_INSENSITIVE, hroot_handle, NULL);
 
@@ -14865,7 +14896,7 @@ NTSTATUS _r_reg_enumvalues (
 			}
 			else if (buffer->Type == REG_EXPAND_SZ)
 			{
-				if (NT_SUCCESS (_r_str_environmentexpandstring (NULL, &sr, &string)))
+				if (NT_SUCCESS (_r_str_environmentexpandstring (&string, NULL, &sr)))
 					*out_value = string;
 			}
 			else if (buffer->Type == REG_SZ || buffer->Type == REG_MULTI_SZ)
@@ -15031,7 +15062,7 @@ NTSTATUS _r_reg_querystring (
 	{
 		if (type == REG_EXPAND_SZ)
 		{
-			status = _r_str_environmentexpandstring (NULL, &string->sr, &expanded_string);
+			status = _r_str_environmentexpandstring (&expanded_string, NULL, &string->sr);
 
 			if (NT_SUCCESS (status))
 				_r_obj_movereference (&string, expanded_string);
@@ -15537,10 +15568,10 @@ NTSTATUS _r_crypt_finalhashcontext (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_crypt_getfilehash (
+	_Out_ PR_STRING_PTR out_buffer,
 	_In_ LPCWSTR algorithm_id,
-	_In_opt_ PR_STRINGREF path,
-	_In_opt_ HANDLE hfile,
-	_Out_ PR_STRING_PTR out_buffer
+	_In_opt_ PCR_STRINGREF path,
+	_In_opt_ HANDLE hfile
 )
 {
 	R_CRYPT_CONTEXT hash_context;
@@ -15551,12 +15582,14 @@ NTSTATUS _r_crypt_getfilehash (
 	ULONG buffer_length;
 	NTSTATUS status;
 
+	*out_buffer = NULL;
+
 	if (!path && !hfile)
 		return STATUS_INVALID_PARAMETER;
 
 	if (path && !hfile)
 	{
-		status = _r_fs_openfile (path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, FALSE, &hfile_new);
+		status = _r_fs_openfile (&hfile_new, path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, FALSE);
 
 		if (!NT_SUCCESS (status))
 		{
@@ -15764,11 +15797,11 @@ ULONG_PTR _r_math_rounduptopoweroftwo (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_res_loadresource (
+	_Out_ PR_STORAGE out_buffer,
 	_In_ PVOID hinst,
 	_In_ LPCWSTR type,
 	_In_ LPCWSTR name,
-	_In_opt_ ULONG lang_id,
-	_Out_ PR_STORAGE out_buffer
+	_In_opt_ ULONG lang_id
 )
 {
 	PIMAGE_RESOURCE_DATA_ENTRY resource_data;
@@ -15806,13 +15839,13 @@ NTSTATUS _r_res_loadresource (
 
 _Success_ (NT_SUCCESS (return))
 NTSTATUS _r_res_loadimage (
+	_Out_ HBITMAP_PTR out_buffer,
 	_In_ PVOID hinst,
 	_In_ LPCWSTR type,
 	_In_ LPCWSTR name,
 	_In_ LPCGUID format,
 	_In_ LONG width,
-	_In_ LONG height,
-	_Out_ HBITMAP_PTR out_buffer
+	_In_ LONG height
 )
 {
 	IWICFormatConverter* wicFormatConverter = NULL;
@@ -15830,7 +15863,7 @@ NTSTATUS _r_res_loadimage (
 	UINT width_src = 0;
 	NTSTATUS status;
 
-	status = _r_res_loadresource (hinst, type, name, 0, &buffer);
+	status = _r_res_loadresource (&buffer, hinst, type, name, 0);
 
 	if (!NT_SUCCESS (status))
 	{
@@ -16005,7 +16038,7 @@ NTSTATUS _r_res_loadstring (
 	ULONG string_num;
 	NTSTATUS status;
 
-	status = _r_res_loadresource (hinst, RT_STRING, MAKEINTRESOURCE ((LOWORD (string_id) >> 4) + 1), 0, &buffer);
+	status = _r_res_loadresource (&buffer, hinst, RT_STRING, MAKEINTRESOURCE ((LOWORD (string_id) >> 4) + 1), 0);
 
 	if (!NT_SUCCESS (status))
 	{
@@ -16066,7 +16099,7 @@ PR_STRING _r_res_loadindirectstring (
 		if (!path_string)
 			return NULL;
 
-		status = _r_sys_loadlibraryasresource (&path_string->sr, &hlibrary);
+		status = _r_sys_loadlibraryasresource (&hlibrary, &path_string->sr);
 
 		if (NT_SUCCESS (status))
 		{
@@ -16174,7 +16207,7 @@ BOOL _r_res_verqueryvalue (
 
 	if (_r_initonce_begin (&init_once))
 	{
-		status = _r_sys_loadlibrary2 (L"version.dll", 0, &hversion);
+		status = _r_sys_loadlibrary2 (&hversion, L"version.dll", 0);
 
 		if (NT_SUCCESS (status))
 		{
@@ -16199,8 +16232,8 @@ BOOL _r_res_verqueryvalue (
 
 _Success_ (return)
 BOOLEAN _r_res_queryversion (
-	_In_ LPCVOID ver_block,
-	_Out_ PVOID_PTR out_buffer
+	_Out_ PVOID_PTR out_buffer,
+	_In_ LPCVOID ver_block
 )
 {
 	ULONG length;
@@ -16232,7 +16265,7 @@ PR_STRING _r_res_queryversionstring (
 	if (!ver_info)
 		goto CleanupExit;
 
-	ver_info = _r_res_queryversion (ver_block, &file_info);
+	ver_info = _r_res_queryversion (&file_info, ver_block);
 
 	if (!ver_info)
 		goto CleanupExit;
@@ -16272,12 +16305,12 @@ CleanupExit:
 
 _Success_ (SUCCEEDED (return))
 HRESULT _r_imagelist_create (
+	_Out_ HIMAGELIST_PTR out_buffer,
 	_In_ LONG width,
 	_In_ LONG height,
 	_In_ ULONG flags,
 	_In_ LONG initial_count,
-	_In_ LONG grow_count,
-	_Out_ HIMAGELIST_PTR out_buffer
+	_In_ LONG grow_count
 )
 {
 	IImageList2* imagelist = NULL;
@@ -16420,8 +16453,8 @@ HRESULT _r_imagelist_getsize (
 
 _Success_ (SUCCEEDED (return))
 HRESULT _r_imagelist_getsystem (
-	_In_ LONG icons_size,
-	_Out_ HIMAGELIST_PTR out_buffer
+	_Out_ HIMAGELIST_PTR out_buffer,
+	_In_ LONG icons_size
 )
 {
 	HIMAGELIST himg = NULL;
@@ -16444,10 +16477,11 @@ HRESULT _r_imagelist_getsystem (
 _Success_ (SUCCEEDED (return))
 HRESULT _r_imagelist_setsize (
 	_In_ HIMAGELIST himg,
-	_In_ LONG size
+	_In_ LONG width,
+	_In_ LONG height
 )
 {
-	return IImageList2_SetIconSize ((IImageList2*)himg, size, size);
+	return IImageList2_SetIconSize ((IImageList2*)himg, width, height);
 }
 
 //
@@ -16507,7 +16541,7 @@ BOOLEAN _r_parseini (
 		if (return_length)
 		{
 			if (section_list)
-				_r_obj_addlistitem (section_list, _r_obj_createstring2 (&sections_iterator));
+				_r_obj_addlistitem (section_list, _r_obj_createstring2 (&sections_iterator), NULL);
 
 			// initialize values iterator
 			_r_str_setlength_ex (&values_string->sr, return_length * sizeof (WCHAR), allocated_length * sizeof (WCHAR));
@@ -16529,7 +16563,7 @@ BOOLEAN _r_parseini (
 							&key_string
 						);
 
-						hash_code = _r_str_gethash2 (&hash_string->sr, TRUE);
+						hash_code = _r_str_gethash (&hash_string->sr, TRUE);
 
 						if (hash_code)
 						{
@@ -17196,7 +17230,7 @@ VOID _r_tray_create (
 	{
 		icon_size = _r_dc_getsystemmetrics (SM_CXSMICON, _r_dc_gettaskbardpi ());
 
-		_r_sys_loadicon (NULL, MAKEINTRESOURCE (IDI_APPLICATION), icon_size, &nid.hIcon);
+		_r_sys_loadicon (&nid.hIcon, NULL, MAKEINTRESOURCE (IDI_APPLICATION), icon_size);
 	}
 
 	if (tooltip)
@@ -17370,7 +17404,7 @@ BOOLEAN _r_ctrl_isenabled (
 	return !!IsWindowEnabled (htarget);
 }
 
-INT _r_ctrl_isradiochecked (
+INT _r_button_isradiochecked (
 	_In_ HWND hwnd,
 	_In_ INT start_id,
 	_In_ INT end_id
@@ -17378,7 +17412,7 @@ INT _r_ctrl_isradiochecked (
 {
 	for (INT i = start_id; i <= end_id; i++)
 	{
-		if (_r_ctrl_isbuttonchecked (hwnd, i))
+		if (_r_button_ischecked (hwnd, i))
 			return i;
 	}
 
@@ -17386,7 +17420,7 @@ INT _r_ctrl_isradiochecked (
 }
 
 _Ret_maybenull_
-HWND _r_ctrl_createtip (
+HWND _r_tooltip_create (
 	_In_opt_ HWND hparent
 )
 {
@@ -17523,7 +17557,7 @@ LONG _r_ctrl_getwidth (
 	return 0;
 }
 
-VOID _r_ctrl_setbuttonmargins (
+VOID _r_button_setmargins (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
 	_In_ LONG dpi_value
@@ -17717,7 +17751,7 @@ VOID _r_ctrl_setstringlength (
 	}
 }
 
-VOID _r_ctrl_settiptext (
+VOID _r_tooltip_settext (
 	_In_ HWND htip,
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
@@ -17753,7 +17787,7 @@ VOID _r_ctrl_settiptextformat (
 	string = _r_format_string_v (format, arg_ptr);
 	va_end (arg_ptr);
 
-	_r_ctrl_settiptext (hwnd, hparent, ctrl_id, string->buffer);
+	_r_tooltip_settext (hwnd, hparent, ctrl_id, string->buffer);
 
 	_r_obj_dereference (string);
 }
@@ -17781,7 +17815,7 @@ VOID _r_ctrl_settipstyle (
 	_r_wnd_top (htip, TRUE); // HACK!!!
 }
 
-VOID _r_ctrl_showballoontip (
+VOID _r_edit_showballoontip (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
 	_In_ INT icon_id,
@@ -17815,7 +17849,7 @@ VOID _r_ctrl_showballoontipformat (
 	string = _r_format_string_v (format, arg_ptr);
 	va_end (arg_ptr);
 
-	_r_ctrl_showballoontip (hwnd, ctrl_id, icon_id, title, string->buffer);
+	_r_edit_showballoontip (hwnd, ctrl_id, icon_id, title, string->buffer);
 
 	_r_obj_dereference (string);
 }
@@ -18039,14 +18073,14 @@ VOID _r_menu_setitemtext (
 	_In_ HMENU hmenu,
 	_In_ UINT item_id,
 	_In_ BOOLEAN is_byposition,
-	_In_ LPWSTR string
+	_In_ LPCWSTR string
 )
 {
 	MENUITEMINFO mii = {0};
 
 	mii.cbSize = sizeof (mii);
 	mii.fMask = MIIM_STRING;
-	mii.dwTypeData = string;
+	mii.dwTypeData = (LPWSTR)string;
 
 	SetMenuItemInfoW (hmenu, item_id, is_byposition, &mii);
 }
@@ -18075,7 +18109,7 @@ INT _r_menu_popup (
 	_In_ HMENU hmenu,
 	_In_ HWND hwnd,
 	_In_opt_ PPOINT point,
-	_In_ BOOLEAN is_sendmessage
+	_In_opt_ LPARAM lparam
 )
 {
 	POINT pt;
@@ -18097,8 +18131,8 @@ INT _r_menu_popup (
 		NULL
 	);
 
-	if (is_sendmessage && command_id)
-		_r_ctrl_sendcommand (hwnd, command_id, 0);
+	if (command_id)
+		_r_wnd_sendcommand (hwnd, command_id, lparam);
 
 	return command_id;
 }
@@ -18257,7 +18291,7 @@ INT _r_tab_setitem (
 	return (INT)_r_wnd_sendmessage (hwnd, ctrl_id, TCM_SETITEM, (WPARAM)item_id, (LPARAM)&tci);
 }
 
-VOID _r_tab_selectitem (
+INT _r_tab_selectitem (
 	_In_ HWND hwnd,
 	_In_ INT ctrl_id,
 	_In_ INT item_id
@@ -18280,6 +18314,8 @@ VOID _r_tab_selectitem (
 
 	_r_wnd_sendmessage (hwnd, 0, WM_NOTIFY, (WPARAM)ctrl_id, (LPARAM)&hdr);
 #pragma warning(pop)
+
+	return (INT)_r_wnd_sendmessage (hwnd, ctrl_id, TCM_GETCURSEL, 0, 0);
 }
 
 //
@@ -18696,10 +18732,11 @@ VOID _r_listview_savetofile (
 	if (!column_count)
 		return;
 
-	if (_r_fs_exists (path))
+	if (_r_fs_isexists (path))
 		_r_fs_deleterecycle (path);
 
 	status = _r_fs_createfile (
+		&hfile,
 		path,
 		FILE_CREATE,
 		GENERIC_WRITE,
@@ -18707,13 +18744,12 @@ VOID _r_listview_savetofile (
 		FILE_ATTRIBUTE_READONLY,
 		0,
 		FALSE,
-		NULL,
-		&hfile
+		NULL
 	);
 
 	if (!NT_SUCCESS (status))
 	{
-		_r_show_errormessage (hwnd, L"Cannot create file!", status, path->buffer, ET_NATIVE);
+		_r_show_errormessage (hwnd, L"Cannot create file!", path->buffer, status, ET_NATIVE);
 
 		return;
 	}
@@ -18996,7 +19032,7 @@ INT _r_listview_setgroup (
 VOID _r_listview_setstyle (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
-	_In_opt_ ULONG ex_style,
+	_In_opt_ LONG_PTR ex_style,
 	_In_ BOOL is_groupview
 )
 {
@@ -19479,7 +19515,7 @@ BOOLEAN _r_toolbar_setbutton (
 	_In_ HWND hwnd,
 	_In_opt_ INT ctrl_id,
 	_In_ UINT_PTR command_id,
-	_In_opt_ LPWSTR string,
+	_In_opt_ LPCWSTR string,
 	_In_opt_ INT style,
 	_In_opt_ INT state,
 	_In_ INT image_id
@@ -19493,7 +19529,7 @@ BOOLEAN _r_toolbar_setbutton (
 	{
 		tbi.dwMask |= TBIF_TEXT;
 
-		tbi.pszText = string;
+		tbi.pszText = (LPWSTR)string;
 	}
 
 	if (style)
@@ -19510,7 +19546,7 @@ BOOLEAN _r_toolbar_setbutton (
 		tbi.fsState = (BYTE)state;
 	}
 
-	if (image_id != I_IMAGENONE)
+	if (image_id != I_DEFAULT)
 	{
 		tbi.dwMask |= TBIF_IMAGE;
 
